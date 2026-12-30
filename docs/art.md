@@ -727,30 +727,19 @@ process medians. Results depend on the host, JDK and APK.
 | Keyboard fixture | 175 MiB | 70 MiB | 12 MiB | 4 MiB |
 | Sample APK, `SecondActivity` | 210 MiB | 91 MiB | 18 MiB | 4 MiB |
 
-On a Mac the two are close. `footprintMb` there is macOS's physical footprint, which leaves out clean
-pages mapped from files. The default engine maps its classes from such a file and trims itself when idle, so its number
-is low, although its RSS is mostly higher. Medians of two to three launches on an Apple Silicon Mac with JDK
-24, 6 to 8 seconds after the first frame:
+On a Mac `footprintMb` is macOS's physical footprint, which leaves out clean pages mapped from files. Medians of
+three cold headless launches of each engine in turn, on an Apple Silicon Mac with JDK 24, nine seconds after the first
+frame and the highest reading during a series of swipes:
 
-| App | Default footprint | Interpreter footprint |
+| App | At rest, default / ART | In use, default / ART |
 |---|---:|---:|
-| A notes app (views) | 62 MB | 61 MB |
-| A unit converter (views) | 62 MB | 73 MB |
+| Notes (views) | 65 / 51 MB | 81 / 59 MB |
+| Unit converter (views) | 67 / 47 MB | 87 / 52 MB |
+| Clock | 117 / 69 MB | 122 / 70 MB |
+| Sample, debug build (Compose) | 89 / 73 MB | 130 / 123 MB |
+| Sample through R8 (Compose) | 74 / 63 MB | 114 / 107 MB |
 
-This small sample uses more memory than in the default engine, and more time. Three alternating launches with standbys off, 9 seconds after the
-first frame. The tap times run from the command to the new screen's text, for three tabs:
-
-| Sample APK, Compose home | Default engine | Interpreter |
-|---|---:|---:|
-| First frame | 850 to 925 ms | 1,320 to 1,390 ms |
-| Footprint | 76 MB | 143 MB, now 85 MB |
-| RSS | 188 MB | 243 MB |
-| First tap on each tab | 50 to 155 ms | 150 to 270 ms |
-| Later taps, median | 27 ms | 82 ms |
-
-The 85 MB are from later launches of the interpreter alone, with the class archive and the idle collection below. Whole apps
-use less than in the default engine. After the taps of `scripts/art-ready.py`, two recreations and 8 seconds of quiet, each of 27
-apps had a smaller footprint, by 9 to 54 MiB for Compose apps and 22 to 75 MiB for apps with views.
+ART uses about a third more CPU time than the default engine while the sample scrolls.
 
 The build also writes `work/art.jsa`, the engine's own classes in the form the JDK maps (36 MB on disk), and `work/art.options`,
 which the launchers pass to the JVM. It saves about 10 MB for each app and starts it earlier. It fits only the JDK that built it.

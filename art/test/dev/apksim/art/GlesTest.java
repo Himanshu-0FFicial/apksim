@@ -95,6 +95,74 @@ public final class GlesTest {
         what + " at " + x + "," + y + ": " + Integer.toHexString(have) + " not " + Integer.toHexString(rgba));
   }
 
+  /** The unit has a red and blue external texture and an empty 2D one, whose samples are black. A shader's preprocessor says which it samples. */
+  private void declarations(int[] ids) {
+    String on = "#extension GL_OES_EGL_image_external : enable /* for\n video */\nprecision mediump float; varying vec2 v;\n",
+        main = "void main() { gl_FragColor = texture2D(tex, v); }";
+    Object[][] all = {
+        {"#ifdef GL_OES_EGL_image_external // use the extension\nuniform samplerExternalOES tex;\n#endif\n" + main, true},
+        {"uniform samplerExternalOES /* video */ tex;\n" + main, true},
+        {"#define SAMPLER samplerExternalOES\nuniform SAMPLER tex;\n" + main, true},
+        {"#if 0\n#define SAMPLER samplerExternalOES\n#else\n#define SAMPLER sampler2D\n#endif\nuniform lowp SAMPLER tex;\n" + main, false},
+        {"#ifdef USE_OES\nuniform samplerExternalOES tex;\n#else\nuniform sampler2D tex;\n#endif\n" + main, false},
+        {"// uniform samplerExternalOES tex; " + "x".repeat(20_000) + "\nuniform sampler2D tex;\n" + main, false},
+        {"uniform samplerExternalOES tex[2];\nvoid main() { gl_FragColor = texture2D(tex[1], v) + texture2D(tex[0], v) * 0.0; }", true},
+    };
+    for (Object[] one : all) {
+      String what = ((String) one[0]).lines().findFirst().get();
+      int p = program(PLACED, on + one[0]), at = (int) gl("glGetAttribLocation", p, "at"), uv = (int) gl("glGetAttribLocation", p, "uv");
+      int[] size = new int[1], type = new int[1];
+      check(((String) gl("glGetActiveUniform", p, 0, size, 0, type, 0)).startsWith("tex") && type[0] == ((boolean) one[1] ? 0x8d66 : 0x8b5e),
+          what + ": type " + Integer.toHexString(type[0]));
+      if (what.contains("[2]")) gl("glUniform1i", gl("glGetUniformLocation", p, "tex[0]"), 1); // [1] stays at unit 0
+      gl("glEnableVertexAttribArray", at);
+      gl("glEnableVertexAttribArray", uv);
+      gl("glVertexAttribPointer", at, 2, 0x1406, 0, 0, floats(-1, -1, 1, -1, -1, 1, 1, 1));
+      gl("glVertexAttribPointer", uv, 2, 0x1406, 0, 0, floats(0, 0, 1, 0, 0, 1, 1, 1));
+      gl("glClear", 0x4000);
+      gl("glDrawArrays", 5, 0, 4);
+      clean(what);
+      is(pixels(), 9, 3, (boolean) one[1] ? 0xff0000ff : 0x000000ff, 0, what);
+      gl("glDisableVertexAttribArray", at);
+      gl("glDisableVertexAttribArray", uv);
+      gl("glUseProgram", 0);
+      gl("glDeleteProgram", p);
+    }
+  }
+
+  /** The emulator's ANGLE loses what is drawn after an invalidation, and at each resolve. A small framebuffer keeps it by luck. */
+  private void multisampled() {
+    int side = 600;
+    int[] frames = new int[2], buffers = new int[2];
+    gl("glGenFramebuffers", 2, frames, 0);
+    gl("glGenRenderbuffers", 2, buffers, 0);
+    for (int i = 1; i >= 0; i--) {
+      gl("glBindFramebuffer", 0x8d40, frames[i]);
+      gl("glBindRenderbuffer", 0x8d41, buffers[i]);
+      gl("glRenderbufferStorageMultisample", 0x8d41, i == 0 ? 4 : 0, 0x8058, side, side);
+      gl("glFramebufferRenderbuffer", 0x8d40, 0x8ce0, 0x8d41, buffers[i]);
+    }
+    gl("glInvalidateFramebuffer", 0x8d40, 1, new int[]{0x8ce0}, 0);
+    gl("glClearColor", 1f, 0f, 0f, 1f);
+    gl("glClear", 0x4000);
+    for (int round = 0; round < 2; round++) { // the second resolves the same samples again
+      gl("glBindFramebuffer", 0x8ca9, frames[1]);
+      if (round == 1) { gl("glClearColor", 0f, 0f, 1f, 1f); gl("glClear", 0x4000); }
+      gl("glBlitFramebuffer", 0, 0, side, side, 0, 0, side, side, 0x4000, 0x2600);
+      gl("glBindFramebuffer", 0x8d40, frames[1]);
+      ByteBuffer out = ByteBuffer.allocateDirect(side * side * 4);
+      gl("glReadPixels", 0, 0, side, side, 0x1908, 0x1401, out);
+      for (int i = 0; i < side * side; i++) check(out.getInt(4 * i) == 0xff0000ff, "resolve " + round + " at " + i + ": " + Integer.toHexString(out.getInt(4 * i)));
+      gl("glBindFramebuffer", 0x8d40, frames[0]);
+    }
+    gl("glInvalidateFramebuffer", 0x8d40, 1, new int[]{0x1800}, 0);
+    check((int) gl("glGetError") == 0x500, "an attachment of the window's in a framebuffer object");
+    gl("glBindFramebuffer", 0x8d40, 0);
+    gl("glDeleteFramebuffers", 2, frames, 0);
+    gl("glDeleteRenderbuffers", 2, buffers, 0);
+    clean("multisampled");
+  }
+
   private static final String FLAT = "attribute vec4 at; void main() { gl_Position = at; }",
       COLOR = "precision mediump float; uniform vec4 color; void main() { gl_FragColor = color; }",
       PLACED = "attribute vec4 at; attribute vec2 uv; varying vec2 v; void main() { gl_Position = at; v = uv; }",
@@ -363,6 +431,9 @@ public final class GlesTest {
       gl("glDisableVertexAttribArray", at);
       gl("glDisableVertexAttribArray", uv);
     }
+
+    declarations(ids);
+    multisampled();
 
     // An enabled array without a source, an index beyond the buffer: no memory of the process is read.
     p = program(FLAT, COLOR);

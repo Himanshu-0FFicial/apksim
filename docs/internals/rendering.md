@@ -165,7 +165,12 @@ copy, client arrays are copied at each draw. A surface is a pbuffer that a swap 
 
 - This ANGLE has no robust access. Index buffers are checked here against the arrays' length; the range of a vertex *buffer* is not.
 - Its pbuffers have no size until a first full draw, which lost scissored clears: an internal context clears each new one.
-- External textures are 2D ones, with the shaders rewritten. The extension list is an allow list.
+- External textures are 2D ones, with the shaders rewritten as `native/externaltex.c` does it: `#ifdef GL_OES_EGL_image_external`
+  holds, and comments, macros, arrays and branches that are not compiled are told apart. The extension list is an allow list.
+- `Angle.bindFramebuffer` and `hint` do what `native/msaaresolve.c` does for the emulator's ANGLE build, which loses multisampled
+  framebuffers ("The emulator's ANGLE"). `GlesTest` (`declarations`, `multisampled`) has both, and so does the guest suite's "Java and ARM graphics".
+  CI's Macs have no ANGLE and run all of these in software only, so run `art-check.py` with `APKSIM_TEST_ART_METAL=1` and that group on a Mac
+  that has it after a change to `Angle`. The six of its 39 tests that failed here for want of these two passed in CI.
 - Contexts are always ES 3.0, so an app that asked for 2 reads "OpenGL ES 3.0.0 (ANGLE ...)".
 - ANGLE detaches a deleted texture by name, so with a reused name the older attachment goes too.
 - Not translated: the types in `glGetActiveUniformsiv`, and external textures as framebuffer attachments.

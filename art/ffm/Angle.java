@@ -54,6 +54,7 @@ final class Angle extends Gles {
   private final MethodHandle makeCurrent, createContext, createPbuffer, destroyContext, destroySurface, getError;
   private final long display, config, cleaner;
   private final String name;
+  private Boolean broken; // whether this build loses multisampled framebuffers
   private final Fn getInteger, bindTexture, activeTexture, bindBuffer, fnError, flush;
 
   Angle() throws Exception {
@@ -365,9 +366,11 @@ final class Angle extends Gles {
 
   private static String string(long address) { return MemorySegment.ofAddress(address).reinterpret(1 << 20).getString(0); }
 
-  private static final Pattern DIRECTIVE = Pattern.compile("(?m)^[ \\t]*#[ \\t]*extension[ \\t]+GL_OES_EGL_image_external(_essl3)?[ \\t]*:.*$"),
-      SAMPLER = Pattern.compile("\\buniform\\s+(?:(?:lowp|mediump|highp)\\s+)?samplerExternalOES\\s+([^;]+);"),
-      COMMENT = Pattern.compile("(?s)/\\*.*?\\*/|//[^\\n]*"), NAME = Pattern.compile("\\s*(\\w+)\\s*(?:\\[[^\\]]*\\])?\\s*");
+  private static final String SAMPLER = "samplerExternalOES", EXTENSION = "GL_OES_EGL_image_external";
+  private static final Pattern LINE = Pattern.compile("(?m)^[ \\t]*#[ \\t]*(\\w*).*$"), EXTENSIONS = Pattern.compile(EXTENSION + "\\w*"),
+      EXTERNALS = Pattern.compile("\\b" + SAMPLER + "\\b"), DECLARED = Pattern.compile("\\s*,?\\s*(\\w+)[^,;()]*"),
+      BEFORE = Pattern.compile("(?:\\buniform\\s+(?:\\w+\\s+)?|(\\bdefine[ \\t]+\\w+[ \\t]+))$"),
+      COMMENT = Pattern.compile("(?s)/\\*.*?\\*/|//(?:[^\\n\\\\]++|\\\\\\r?\\n|\\\\)*+");
 
   private static int width(int type) {
     return switch (type) {
@@ -642,6 +645,9 @@ final class Angle extends Gles {
         case "glBindTexture" -> { if ((int) v[0] == EXTERNAL) { bindExternal((int) v[1]); return 0; } }
         case "glShaderSource" -> { source(f, (int) v[0], String.join("", texts)); return 0; }
         case "glLinkProgram" -> { invoke(f, v); linked((int) v[0]); return 0; }
+        case "glProgramBinary" -> share.programs.remove((int) v[0]); // nothing says which of its samplers are external
+        case "glBindFramebuffer" -> { bindFramebuffer(f, (int) v[0], (int) v[1]); return 0; }
+        case "glInvalidateFramebuffer", "glInvalidateSubFramebuffer", "glDiscardFramebufferEXT" -> { if (hint((int) v[0], v[1], p[2])) v[1] = 0; }
         case "glEnableVertexAttribArray", "glDisableVertexAttribArray" -> {
           if (v[0] >= 0 && v[0] < ATTRIBUTES) arrays.enabled = name.startsWith("glE") ? arrays.enabled | 1 << (int) v[0] : arrays.enabled & ~(1 << (int) v[0]);
         }
@@ -838,25 +844,118 @@ final class Angle extends Gles {
       }
     }
 
+    // ---- multisampled framebuffers: two bugs of one ANGLE build, and what native/msaaresolve.c does about them ----
+
+    /** A flush stores what was drawn before another framebuffer is bound. Attaching the renderbuffers again makes the next pass load it. */
+    private void bindFramebuffer(Fn f, int target, int name) {
+      boolean other = target != 0x8ca8 && broken() && state(0x8ca6) != name;
+      if (other && state(0x80a9) > 0) invoke(flush);
+      invoke(f, target, name);
+      if (!other || name == 0 || state(0x80a9) <= 0) return;
+      Fn get = fns.get("glGetFramebufferAttachmentParameteriv");
+      MemorySegment out = take(4);
+      int colors = state(0x8cdf);
+      for (int i = 0; i < colors + 2; i++) {
+        int at = i < colors ? 0x8ce0 + i : i == colors ? 0x8d00 : 0x8d20;
+        out.set(JAVA_INT, 0, 0);
+        invoke(get, target, at, 0x8cd0, out.address());
+        if (out.get(JAVA_INT, 0) != 0x8d41) continue;
+        invoke(get, target, at, 0x8cd1, out.address());
+        int buffer = out.get(JAVA_INT, 0);
+        if ((invoke(fns.get("glIsRenderbuffer"), buffer) & 255) != 0) invoke(fns.get("glFramebufferRenderbuffer"), target, at, 0x8d41, buffer);
+      }
+    }
+
+    /** Whether to leave the attachments out: that build loses what is drawn after the hint. One it has an error for is passed on. */
+    private boolean hint(int target, long count, Ptr attachments) {
+      if (count <= 0 || count > 256 || attachments == null || !broken()) return false;
+      int frame = state(target == 0x8ca8 ? 0x8caa : 0x8ca6), colors = frame == 0 ? 0 : state(0x8cdf);
+      MemorySegment all = take(4 * count);
+      attachments.in(all);
+      for (long i = 0; i < count; i++) {
+        int a = all.get(JAVA_INT, 4 * i);
+        if (frame == 0 ? a < 0x1800 || a > 0x1802
+            : (a < 0x8ce0 || a >= 0x8ce0 + colors) && a != 0x8d00 && a != 0x8d20 && a != 0x821a) return false;
+      }
+      return true;
+    }
+
+    private boolean broken() {
+      if (broken == null) {
+        long version = invoke(fns.get("glGetString"), 0x1f02);
+        broken = version != 0 && string(version).contains("fbf66f49c7cc");
+      }
+      return broken;
+    }
+
     // ---- shaders with external textures: ANGLE's are plain 2D ones ----
 
     private void source(Fn f, int shader, String text) {
-      Set<String> names = null;
-      if (text.contains("samplerExternalOES")) {
-        names = new HashSet<>();
-        Matcher m = SAMPLER.matcher(COMMENT.matcher(text).replaceAll(" "));
-        while (m.find()) for (String one : m.group(1).split(",")) {
-          Matcher n = NAME.matcher(one);
-          if (n.matches()) names.add(n.group(1));
-        }
-        text = text.replaceAll("\\bsamplerExternalOES\\b", "sampler2D");
-      }
-      text = DIRECTIVE.matcher(text).replaceAll("");
+      Set<String> names = text.contains(EXTENSION) || text.contains(SAMPLER) ? new HashSet<>() : null;
+      if (names != null) text = rewrite(shader, text, names);
+      compile(f, shader, text);
+      if (names == null || names.isEmpty()) share.shaders.remove(shader);
+      else share.shaders.put(shader, names);
+    }
+
+    private void compile(Fn f, int shader, String text) {
       MemorySegment list = take(8);
       list.set(JAVA_LONG, 0, text(text));
       invoke(f, shader, 1, list.address(), 0);
-      if (names == null) share.shaders.remove(shader);
-      else share.shaders.put(shader, names);
+    }
+
+    /** As native/externaltex.c's: read without its comments, and no line moves, so that messages name the application's lines. */
+    private String rewrite(int shader, String text, Set<String> names) {
+      String code = COMMENT.matcher(text).replaceAll(m -> m.group().replaceAll("[^\\r\\n]", " "));
+      StringBuilder out = new StringBuilder(text);
+      boolean branches = false;
+      Matcher line = LINE.matcher(code);
+      while (line.find()) {
+        branches |= line.group(1).startsWith("if");
+        Matcher m = EXTENSIONS.matcher(code).region(line.start(), line.end());
+        while (m.find()) {
+          if (line.group(1).equals("extension")) { put(out, line.start(), line.start() + line.group().stripTrailing().length(), ""); break; }
+          put(out, m.start(), m.end(), "GL_ES"); // always defined
+        }
+      }
+      Matcher m = EXTERNALS.matcher(code);
+      while (m.find()) put(out, m.start(), m.end(), "sampler2D");
+      m.reset();
+      while (m.find()) {
+        Matcher before = BEFORE.matcher(code).region(0, m.start());
+        if (!before.find() || branches && !reached(shader, out, m.start(), m.end())) continue;
+        if (before.group(1) == null) { declared(code, m.end(), names); continue; }
+        String macro = before.group(1).trim().split("\\s+")[1];
+        Matcher use = Pattern.compile("\\buniform\\s+(?:\\w+\\s+)?" + macro + "\\b").matcher(code);
+        while (use.find()) declared(code, use.end(), names);
+      }
+      return out.toString();
+    }
+
+    private static void put(StringBuilder out, int from, int to, String word) {
+      out.replace(from, to, word + " ".repeat(to - from - word.length()));
+    }
+
+    private static void declared(String code, int at, Set<String> names) {
+      Matcher m = DECLARED.matcher(code);
+      for (; m.region(at, code.length()).lookingAt(); at = m.end()) names.add(m.group(1));
+    }
+
+    /** Whether the compiler comes to this sampler, and not in a branch that is dropped: with a type nobody knows there it fails. */
+    private boolean reached(int shader, StringBuilder text, int from, int to) {
+      MemorySegment out = take(4).fill((byte) 0);
+      Fn get = fns.get("glGetShaderiv");
+      invoke(get, shader, 0x8b4f, out.address());
+      int kind = out.get(JAVA_INT, 0);
+      if (kind == 0) return false; // no shader: the call itself gives the error
+      StringBuilder trial = new StringBuilder(text);
+      put(trial, from, to, "samplerNobodys");
+      int id = (int) invoke(fns.get("glCreateShader"), kind);
+      compile(fns.get("glShaderSource"), id, trial.toString());
+      invoke(fns.get("glCompileShader"), id);
+      invoke(get, id, 0x8b81, out.address());
+      invoke(fns.get("glDeleteShader"), id);
+      return out.get(JAVA_INT, 0) == 0;
     }
 
     private void linked(int program) {
@@ -866,8 +965,13 @@ final class Angle extends Gles {
       invoke(fns.get("glGetAttachedShaders"), program, 8, out.address(), out.address() + 16);
       Map<String, Integer> found = new HashMap<>();
       for (int i = 0; i < out.get(JAVA_INT, 0); i++) for (String s : share.shaders.getOrDefault(out.get(JAVA_INT, 16 + 4L * i), Set.of())) {
-        int at = (int) invoke(fns.get("glGetUniformLocation"), program, text(s));
-        if (at >= 0) found.put(s, at);
+        String name = s;
+        for (int k = 1; ; k++) { // each element of an array has a unit of its own
+          int at = (int) invoke(fns.get("glGetUniformLocation"), program, text(name));
+          if (at < 0) break;
+          found.put(name, at);
+          name = s + "[" + k + "]";
+        }
       }
       if (!found.isEmpty()) share.programs.put(program, found);
       else { int code = (int) invoke(fnError); if (code != 0) error(code); } // of a program that did not link
