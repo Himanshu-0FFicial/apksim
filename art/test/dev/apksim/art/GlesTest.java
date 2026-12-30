@@ -106,6 +106,8 @@ public final class GlesTest {
         {"#if 0\n#define SAMPLER samplerExternalOES\n#else\n#define SAMPLER sampler2D\n#endif\nuniform lowp SAMPLER tex;\n" + main, false},
         {"#ifdef USE_OES\nuniform samplerExternalOES tex;\n#else\nuniform sampler2D tex;\n#endif\n" + main, false},
         {"// uniform samplerExternalOES tex; " + "x".repeat(20_000) + "\nuniform sampler2D tex;\n" + main, false},
+        {"// \ud83d\udcf7\ud83d\udcf7 camera\nuniform samplerExternalOES tex;\n" + main, true},
+        {"/* licence\n*/ #extension GL_OES_EGL_image_external : require\nuniform samplerExternalOES tex;\n" + main, true},
         {"uniform samplerExternalOES tex[2];\nvoid main() { gl_FragColor = texture2D(tex[1], v) + texture2D(tex[0], v) * 0.0; }", true},
     };
     for (Object[] one : all) {
@@ -130,8 +132,21 @@ public final class GlesTest {
     }
   }
 
+  /** A program that does not link leaves no error of the engine's own. */
+  private void unlinked() {
+    int p = (int) gl("glCreateProgram"), s = (int) gl("glCreateShader", 0x8b30);
+    gl("glShaderSource", s, "#extension GL_OES_EGL_image_external : require\n" + PICTURE.replace("sampler2D", "samplerExternalOES"));
+    gl("glCompileShader", s);
+    gl("glAttachShader", p, s);
+    gl("glLinkProgram", p); // no vertex shader
+    clean("a failed link");
+    gl("glDeleteProgram", p);
+    gl("glDeleteShader", s);
+  }
+
   /** The emulator's ANGLE loses what is drawn after an invalidation, and at each resolve. A small framebuffer keeps it by luck. */
-  private void multisampled() {
+  private void multisampled(int samples, boolean invalidate) {
+    String what = samples + " samples, invalidated " + invalidate;
     int side = 600;
     int[] frames = new int[2], buffers = new int[2];
     gl("glGenFramebuffers", 2, frames, 0);
@@ -139,28 +154,36 @@ public final class GlesTest {
     for (int i = 1; i >= 0; i--) {
       gl("glBindFramebuffer", 0x8d40, frames[i]);
       gl("glBindRenderbuffer", 0x8d41, buffers[i]);
-      gl("glRenderbufferStorageMultisample", 0x8d41, i == 0 ? 4 : 0, 0x8058, side, side);
+      gl("glRenderbufferStorageMultisample", 0x8d41, i == 0 ? samples : 0, 0x8058, side, side);
       gl("glFramebufferRenderbuffer", 0x8d40, 0x8ce0, 0x8d41, buffers[i]);
     }
-    gl("glInvalidateFramebuffer", 0x8d40, 1, new int[]{0x8ce0}, 0);
+    if (invalidate) gl("glInvalidateFramebuffer", 0x8d40, 1, new int[]{0x8ce0}, 0);
     gl("glClearColor", 1f, 0f, 0f, 1f);
     gl("glClear", 0x4000);
-    for (int round = 0; round < 2; round++) { // the second resolves the same samples again
+    for (int round = 0; round < 2; round++) {
+      if (round == 1) { // the upper half is drawn over what was resolved
+        gl("glEnable", 0xc11);
+        gl("glScissor", 0, side / 2, side, side / 2);
+        gl("glClearColor", 0f, 0f, 1f, 1f);
+        gl("glClear", 0x4000);
+        gl("glDisable", 0xc11);
+      }
       gl("glBindFramebuffer", 0x8ca9, frames[1]);
-      if (round == 1) { gl("glClearColor", 0f, 0f, 1f, 1f); gl("glClear", 0x4000); }
       gl("glBlitFramebuffer", 0, 0, side, side, 0, 0, side, side, 0x4000, 0x2600);
       gl("glBindFramebuffer", 0x8d40, frames[1]);
       ByteBuffer out = ByteBuffer.allocateDirect(side * side * 4);
       gl("glReadPixels", 0, 0, side, side, 0x1908, 0x1401, out);
-      for (int i = 0; i < side * side; i++) check(out.getInt(4 * i) == 0xff0000ff, "resolve " + round + " at " + i + ": " + Integer.toHexString(out.getInt(4 * i)));
+      for (int i = 0; i < side * side; i++) check(out.getInt(4 * i) == (round == 1 && i >= side * side / 2 ? 0x0000ffff : 0xff0000ff),
+          what + ", resolve " + round + " at " + i + ": " + Integer.toHexString(out.getInt(4 * i)));
       gl("glBindFramebuffer", 0x8d40, frames[0]);
     }
     gl("glInvalidateFramebuffer", 0x8d40, 1, new int[]{0x1800}, 0);
     check((int) gl("glGetError") == 0x500, "an attachment of the window's in a framebuffer object");
     gl("glBindFramebuffer", 0x8d40, 0);
+    gl("glScissor", 0, 0, W, H);
     gl("glDeleteFramebuffers", 2, frames, 0);
     gl("glDeleteRenderbuffers", 2, buffers, 0);
-    clean("multisampled");
+    clean(what);
   }
 
   private static final String FLAT = "attribute vec4 at; void main() { gl_Position = at; }",
@@ -433,7 +456,8 @@ public final class GlesTest {
     }
 
     declarations(ids);
-    multisampled();
+    unlinked();
+    for (int samples : new int[]{0, 4}) for (boolean invalidate : new boolean[]{false, true}) multisampled(samples, invalidate);
 
     // An enabled array without a source, an index beyond the buffer: no memory of the process is read.
     p = program(FLAT, COLOR);

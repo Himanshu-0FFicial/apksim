@@ -906,15 +906,17 @@ final class Angle extends Gles {
 
     /** As native/externaltex.c's: read without its comments, and no line moves, so that messages name the application's lines. */
     private String rewrite(int shader, String text, Set<String> names) {
-      String code = COMMENT.matcher(text).replaceAll(m -> m.group().replaceAll("[^\\r\\n]", " "));
-      StringBuilder out = new StringBuilder(text);
+      StringBuilder blank = new StringBuilder(text), out = new StringBuilder(text);
+      Matcher comment = COMMENT.matcher(text);
+      while (comment.find()) blank(blank, text, comment.start(), comment.end());
+      String code = blank.toString(); // as long as the text, whose places it gives
       boolean branches = false;
       Matcher line = LINE.matcher(code);
       while (line.find()) {
         branches |= line.group(1).startsWith("if");
         Matcher m = EXTENSIONS.matcher(code).region(line.start(), line.end());
         while (m.find()) {
-          if (line.group(1).equals("extension")) { put(out, line.start(), line.start() + line.group().stripTrailing().length(), ""); break; }
+          if (line.group(1).equals("extension")) { blank(out, code, line.start(), line.end()); break; } // but the ends of comments
           put(out, m.start(), m.end(), "GL_ES"); // always defined
         }
       }
@@ -930,6 +932,11 @@ final class Angle extends Gles {
         while (use.find()) declared(code, use.end(), names);
       }
       return out.toString();
+    }
+
+    /** A space for each character that `text` has there. */
+    private static void blank(StringBuilder out, String text, int from, int to) {
+      for (int i = from; i < to; i++) if (!Character.isWhitespace(text.charAt(i))) out.setCharAt(i, ' ');
     }
 
     private static void put(StringBuilder out, int from, int to, String word) {
@@ -962,6 +969,8 @@ final class Angle extends Gles {
       share.programs.remove(program);
       if (share.shaders.isEmpty()) return;
       MemorySegment out = take(80).fill((byte) 0);
+      invoke(fns.get("glGetProgramiv"), program, 0x8b82, out.address());
+      if (out.get(JAVA_INT, 0) == 0) return; // asking for its uniforms would be an error, and not the application's
       invoke(fns.get("glGetAttachedShaders"), program, 8, out.address(), out.address() + 16);
       Map<String, Integer> found = new HashMap<>();
       for (int i = 0; i < out.get(JAVA_INT, 0); i++) for (String s : share.shaders.getOrDefault(out.get(JAVA_INT, 16 + 4L * i), Set.of())) {
@@ -974,7 +983,6 @@ final class Angle extends Gles {
         }
       }
       if (!found.isEmpty()) share.programs.put(program, found);
-      else { int code = (int) invoke(fnError); if (code != 0) error(code); } // of a program that did not link
     }
 
     // ---- vertices ----
