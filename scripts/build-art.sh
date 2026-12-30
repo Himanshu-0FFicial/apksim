@@ -40,8 +40,9 @@ cp testapks/view-fixture/view-fixture.apk "$res/warm-up.apk"
 # The classes for the calls that apps have in common.
 "${jdk:+$jdk/bin/}java" -XX:TieredStopAtLevel=1 -cp "$scratch/classes" dev.apksim.art.CallShapes "$scratch/classes"
 "${jdk:+$jdk/bin/}jar" --create --file "$scratch/art.jar" --manifest "$scratch/manifest" --main-class dev.apksim.art.Main -C "$scratch/classes" .
-# Single pictures are read from the middle of this font, so it is stored as it is.
-"${jdk:+$jdk/bin/}jar" --update --no-compress --file "$scratch/art.jar" -C art/res dev/apksim/art/fonts/NotoColorEmoji.ttf
+# Single pictures are read from the middle of this font, and the others are mapped (JarFiles.java), so all are stored as they are.
+"${jdk:+$jdk/bin/}jar" --update --no-compress --file "$scratch/art.jar" -C "$scratch/classes" dev/apksim/art/fonts/NotoColorEmoji.ttf \
+  -C "$scratch/classes" dev/apksim/art/kit.dex -C "$scratch/classes" dev/apksim/art/framework/resources.arsc -C "$scratch/classes" dev/apksim/art/platform.txt
 # Only explicit plugin launches load the host Android API adapter. Keep it out of guest resolution.
 mkdir "$scratch/adapter"
 find art/plugin art/kit/src/org/json runtime/src/main/java/dev/apksim/plugin -name '*.java' > "$scratch/adapter.txt"

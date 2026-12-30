@@ -48,14 +48,14 @@ final class PlatformCall {
     if (known != null && known.length >= MOST) return known;
     Vm vm = link.vm;
     MethodKey k = link.key;
-    String owner = link.kind == MethodLink.VIRTUAL ? vm.receiverType(receiver, link.ref) : link.ref.owner();
+    String owner = link.kind == MethodLink.VIRTUAL ? vm.receiverType(receiver, link.owner) : link.owner;
     Object data = null;
     if (receiver instanceof Obj o) {
       data = o.data;
       if (data instanceof GuestMember || data instanceof Dynamic.Target || data instanceof Dynamic.Proto || GuestThreads.managed(data)) return known;
     } else if (receiver != null && receiver.getClass().isArray()) return known; // its type is not its class
-    if (k.intrinsic || k == vm.equalsKey || k == vm.hashKey || k.key.equals("toString()Ljava/lang/String;")
-        || k.key.equals("getClass()Ljava/lang/Class;")) return known;
+    if (k.intrinsic || k == vm.equalsKey || k == vm.hashKey || k.text().equals("toString()Ljava/lang/String;")
+        || k.text().equals("getClass()Ljava/lang/Class;")) return known;
     DexClass root = vm.definition(owner);
     if (root != null) {
       DexMethod m = root.declared(k);
@@ -69,7 +69,7 @@ final class PlatformCall {
     if (!Vm.framework(owner)) {
       // The loader of the calling class matters to these.
       if (link.caller != null && (k.name.equals("load") || k.name.equals("loadLibrary") || k.name.equals("forName") || k.name.equals("lookup"))) return known;
-      op = Core.resolve(vm, owner, k.name, k.descriptor, k.key, k.params, receiver);
+      op = Core.resolve(vm, owner, k.name, k.descriptor, k.text(), k.params, receiver);
     }
     return new PlatformCall(receiver instanceof Obj o ? o.type : receiver == null ? null : receiver.getClass(),
         data == null ? null : data.getClass(), owner, op, known);

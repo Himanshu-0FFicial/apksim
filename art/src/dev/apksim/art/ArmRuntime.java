@@ -517,6 +517,7 @@ final class ArmRuntime {
     String message = String.valueOf(e.getMessage());
     if (!message.contains("\n    at ")) message += (host != null ? "" : "\n    at " + elf.where(cpu.at())) + elf.backtrace(cpu);
     Crash crash = new Crash(message, e);
+    vm.stack.where(e, null);
     for (Throwable frame : e.getSuppressed()) crash.addSuppressed(frame); // the app's Java that a nested call came through
     return crash;
   }

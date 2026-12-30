@@ -8,7 +8,7 @@ public final class IdleTrimTest {
 
   private final IdleTrim trim = new IdleTrim(new IdleTrim.Heap() {
     @Override public long used() { return used; }
-    @Override public void collect() { collected++; used = live; now += cost; }
+    @Override public void collect(boolean rest) { collected++; used = live; now += cost; }
   }, () -> now);
 
   private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }

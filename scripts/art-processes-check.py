@@ -325,7 +325,7 @@ def remote_dialog(tmp):
         with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
             for command, expected in (("settle", "settled"), ("back", "ok"), ("settle 10000 200 1000 tree", "settled"),
                                       ("stack", "WebDialog=resumed; dev.apksim.processes.HereDialog=paused"),
-                                      ("tap 20 30", "ok"), ("wheel 20 30 2", "ok"), ("tap 400 900", "ok"),
+                                      ("tap 20 30", "ok"), ("wheel 20 30 2", "ok"), ("tap 400 700", "ok"),
                                       ("permission grant CAMERA", "ok"), (f"shot {shot}", "ok"),
                                       ("back", "ok"), ("settle", "settled"), ("permission", "CAMERA")):
                 sock.sendall((command + "\n").encode())
@@ -333,12 +333,12 @@ def remote_dialog(tmp):
                 report("overlay " + command.split()[0], expected in answer, answer)
         if shot.exists():
             pixel = read_png(shot)[2]
-            report("child dialog over dimmed parent", pixel(400, 900)[:3] == (51, 102, 204)
+            report("child dialog over dimmed parent", pixel(400, 700)[:3] == (51, 102, 204)
                    and pixel(10, 10)[:3] == (41, 41, 41))
     log = app.log()
     report("one outside event and both gesture owners", log.count("WebDialog touch ACTION_OUTSIDE") == 1
            and "HereDialog touch ACTION_UP" in log and "HereDialog wheel 2.0" in log
-           and "WebDialog touch ACTION_UP 1 at 400,900" in log, log[-1400:])
+           and "WebDialog touch ACTION_UP 1 at 400,700" in log, log[-1400:])
     app.quit()
 
 

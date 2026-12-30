@@ -633,7 +633,7 @@ final class Framework {
 
   private Object answer(String owner, MethodKey called, Object receiver, Object[] a) {
     // The key's own strings have their hash codes, which every switch below asks for.
-    String name = called.name, descriptor = called.descriptor, method = called.key;
+    String name = called.name, descriptor = called.descriptor, method = called.text();
     Obj self = (Obj) receiver;
     if (owner.equals(NativeActivity.TYPE)) {
       if (name.equals("<init>")) return null;

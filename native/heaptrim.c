@@ -294,3 +294,16 @@ JNIEXPORT jint JNICALL Java_dev_apksim_HeapTrim_nativeCopyfileClone(JNIEnv *env,
   return -1;
 #endif
 }
+
+// The same for the ART engine (art/src/dev/apksim/art/HeapPages.java), which has no class of the default engine's.
+JNIEXPORT jlong JNICALL Java_dev_apksim_art_HeapPages_nativeInit(JNIEnv *env, jclass cls) {
+  return Java_dev_apksim_HeapTrim_nativeInit(env, cls);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_art_HeapPages_nativeArm(JNIEnv *env, jclass cls, jboolean on) {
+  Java_dev_apksim_HeapTrim_nativeArm(env, cls, on);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_art_HeapPages_nativeMallocTrim(JNIEnv *env, jclass cls) {
+  Java_dev_apksim_HeapTrim_nativeMallocTrim(env, cls);
+}

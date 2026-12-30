@@ -2,8 +2,6 @@ package dev.apksim.art;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A method's name and descriptor, one object per VM, with what a call needs to know about the descriptor worked out
@@ -13,7 +11,8 @@ import java.util.concurrent.ConcurrentHashMap;
 final class MethodKey {
   static final byte INT = 0, WIDE = 1, UPPER = 2, REF = 3;
 
-  final String name, descriptor, key, ret;
+  final String name, descriptor, ret;
+  private String text; // most keys are never asked for it
   final String[] params;
   /** Each argument word's kind, after the receiver. */
   final byte[] words;
@@ -22,34 +21,68 @@ final class MethodKey {
   /** Answered by the VM for every receiver, before any DEX method: getClass, wait and notify. */
   final boolean intrinsic;
 
-  /** The names seen with one descriptor, and what depends on that alone. An app has about five for each. */
-  static final class Named {
-    private final Map<String, MethodKey> names = new ConcurrentHashMap<>(4);
-    private final MethodKey first;
+  /** The keys of one VM. Flat, as an app has tens of thousands. Entries never go, so a reader takes no lock. */
+  static final class Table {
+    private volatile MethodKey[] table = new MethodKey[1 << 13];
+    private int size;
 
-    Named(String descriptor) { first = new MethodKey("", descriptor); }
+    private static int slot(MethodKey[] t, String name, String descriptor) {
+      int h = 31 * name.hashCode() + descriptor.hashCode(), at = (h ^ h >>> 15) & t.length - 1;
+      for (MethodKey k; (k = t[at]) != null && !(k.name.equals(name) && k.descriptor.equals(descriptor)); ) at = at + 1 & t.length - 1;
+      return at;
+    }
 
-    MethodKey key(String name) {
-      MethodKey known = names.get(name);
-      return known != null ? known : names.computeIfAbsent(name, n -> new MethodKey(n, first));
+    MethodKey key(String name, String descriptor) {
+      MethodKey[] t = table;
+      MethodKey known = t[slot(t, name, descriptor)];
+      return known != null ? known : add(name, descriptor);
+    }
+
+    /** For tests: whether anybody has named a method with this descriptor. */
+    boolean knows(String descriptor) {
+      MethodKey[] t = table;
+      return t[slot(t, "", descriptor)] != null;
+    }
+
+    private synchronized MethodKey add(String name, String descriptor) {
+      MethodKey[] t = table;
+      int at = slot(t, name, descriptor);
+      if (t[at] != null) return t[at];
+      // What depends on the descriptor alone is shared by its keys, about three for each.
+      MethodKey made = name.isEmpty() ? new MethodKey("", descriptor) : new MethodKey(name, key("", descriptor));
+      if (++size > table.length * 3 / 4) {
+        MethodKey[] grown = new MethodKey[table.length * 2];
+        for (MethodKey k : table) if (k != null) grown[slot(grown, k.name, k.descriptor)] = k;
+        table = grown;
+      }
+      t = table;
+      return t[slot(t, name, descriptor)] = made;
     }
   }
 
   private MethodKey(String name, MethodKey other) {
     this.name = name;
     descriptor = other.descriptor;
-    key = name.concat(descriptor);
     params = other.params;
     ret = other.ret;
     words = other.words;
     returns = other.returns;
-    intrinsic = key.equals("getClass()Ljava/lang/Class;") || Monitors.handles(key);
+    intrinsic = intrinsic(name, descriptor);
+  }
+
+  private static boolean intrinsic(String name, String descriptor) {
+    return name.equals("getClass") && descriptor.equals("()Ljava/lang/Class;") || Monitors.handles(name, descriptor);
+  }
+
+  /** Name and descriptor in one text. */
+  String text() {
+    String t = text;
+    return t != null ? t : (text = name.concat(descriptor));
   }
 
   MethodKey(String name, String descriptor) {
     this.name = name;
     this.descriptor = descriptor;
-    key = name.concat(descriptor);
     List<String> types = new ArrayList<>();
     int count = 0;
     int i = 1;
@@ -70,11 +103,11 @@ final class MethodKey {
       if (Vm.wide(t)) words[w++] = UPPER;
     }
     returns = ret.equals("V") ? 'V' : letter(ret);
-    intrinsic = key.equals("getClass()Ljava/lang/Class;") || Monitors.handles(key);
+    intrinsic = intrinsic(name, descriptor);
   }
 
   static byte kind(String type) { return Vm.reference(type) ? REF : Vm.wide(type) ? WIDE : INT; }
   static char letter(String type) { return Vm.reference(type) ? 'L' : Vm.wide(type) ? 'J' : 'I'; }
 
-  @Override public String toString() { return key; }
+  @Override public String toString() { return text(); }
 }

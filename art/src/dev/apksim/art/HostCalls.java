@@ -53,11 +53,11 @@ final class HostCalls {
 
   /** The direct code for a call site, or null when Core keeps answering it. The fallback has the same shape. */
   static CallCode of(MethodLink link, CallCode fallback) {
-    String owner = link.ref.owner(), id = owner + "." + link.key.key + link.kind;
+    String owner = link.owner, id = owner + "." + link.key.text() + link.kind;
     // One name can stand for different app classes in different VMs. What matters of them is their library superclass.
     DexClass guest = link.vm.definition(owner);
     String boot = guest == null ? owner : guest.platformParent == null ? "" : guest.platformParent;
-    if (guest != null) id = "guest " + boot + "." + link.key.key + link.kind;
+    if (guest != null) id = "guest " + boot + "." + link.key.text() + link.kind;
     Class<?> made = CLASSES.get(id);
     if (made == null) CLASSES.put(id, made = define(boot, guest != null, link)); // racing threads may both define it
     if (made == Void.class) return null;
@@ -72,14 +72,14 @@ final class HostCalls {
     MethodKey key = link.key;
     boolean isStatic = link.kind == MethodLink.STATIC;
     if (isStatic || link.kind == MethodLink.VIRTUAL) {
-      String own = OWN.get(owner + "." + key.key);
+      String own = OWN.get(owner + "." + key.text());
       if (own == null && !isStatic && (guest || owner.equals("Ljava/lang/Object;") || owner.equals("Ljava/lang/Enum;") || !HostApi.boot(owner)))
-        own = OWN.get(key.key);
+        own = OWN.get(key.text());
       if (own != null) return generate(link, null, null, own, false);
     }
     Class<?> c = HostApi.type(owner);
     boolean creates = key.name.equals("<init>");
-    if (c == null || HostApi.redirected(c) || !Modifier.isPublic(c.getModifiers()) || HostHooks.find(owner, key.key) != null
+    if (c == null || HostApi.redirected(c) || !Modifier.isPublic(c.getModifiers()) || HostHooks.find(owner, key.text()) != null
         || HostHooks.owner(owner, key.name, key.descriptor, key.params) != null) return Void.class;
     Class<?>[] params = new Class<?>[key.params.length];
     for (int i = 0; i < params.length; i++) {
@@ -100,7 +100,7 @@ final class HostCalls {
           || m.getDeclaringClass() == Object.class) return Void.class;
       // As in Core.resolve: a hook on Throwable.getStackTrace also answers for the exceptions that inherit it.
       String declaring = m.getDeclaringClass().descriptorString();
-      if (!declaring.equals(owner) && (HostHooks.find(declaring, key.key) != null
+      if (!declaring.equals(owner) && (HostHooks.find(declaring, key.text()) != null
           || HostHooks.owner(declaring, key.name, key.descriptor, key.params) != null)) return Void.class;
       last = !isStatic && (Modifier.isFinal(m.getModifiers()) || Modifier.isFinal(c.getModifiers()));
       if (guest && !last) return Void.class;
@@ -232,7 +232,7 @@ final class HostCalls {
     if (known == null) known = link.learn(receiver);
     Method m = known == null ? null : known.java((Vm.Obj) receiver, link.key);
     if (m == null) return null;
-    Class<?> made = CLASSES.computeIfAbsent("framework " + m + link.key.key + (receiver == null), k -> direct(m, link));
+    Class<?> made = CLASSES.computeIfAbsent("framework " + m + link.key.text() + (receiver == null), k -> direct(m, link));
     if (made == Void.class) return null;
     link.reached = m;
     CallCode code = CallShapes.create(made);
@@ -433,7 +433,7 @@ final class HostCalls {
     Object[] words = new Object[1 + args.length];
     words[0] = self;
     System.arraycopy(args, 0, words, 1, args.length);
-    return link.vm.dispatch(link.vm.receiverType(self, link.ref), link.key, self, words, null);
+    return link.vm.dispatch(link.vm.receiverType(self, link.owner), link.key, self, words, null);
   }
 
   /** A library value that only compares with its own kind, so no guest object needs a peer for it. */
@@ -477,7 +477,7 @@ final class HostCalls {
   static void traced(CallTarget link) { if (ArtTracer.enabled) trace(link); }
   static void traced(Object name, long value, CallTarget link) { if (ArtTracer.enabled) trace(link, PlatformCall.text(name), value); }
   static int tracing(CallTarget link) { return ArtTracer.enabled ? 1 : 0; }
-  private static void trace(CallTarget link, Object... args) { ArtTracer.call(((MethodLink) link).vm, link.key().key, args); }
+  private static void trace(CallTarget link, Object... args) { ArtTracer.call(((MethodLink) link).vm, link.key().text(), args); }
 
   static int accessible(Object self, CallTarget link) { return LateTrees.of(((MethodLink) link).vm).on() ? 1 : 0; }
 

@@ -92,8 +92,7 @@ final class Vm {
   final Object hierarchy = new Object();
   private final Set<String> absentClasses = ConcurrentHashMap.newKeySet();
   private final Map<String, TypeLink> types = new ConcurrentHashMap<>();
-  // Methods by descriptor, then name: a lookup from the framework builds no string.
-  private final Map<String, MethodKey.Named> keys = new ConcurrentHashMap<>();
+  final MethodKey.Table keys = new MethodKey.Table();
   final MethodKey clinitKey = key("<clinit>", "()V"), equalsKey = key("equals", "(Ljava/lang/Object;)Z"),
       hashKey = key("hashCode", "()I"), constructorKey = key("<init>", "()V");
   private final ArrayTypes arrayTypes = new ArrayTypes();
@@ -197,11 +196,7 @@ final class Vm {
     return raced == null ? made : raced;
   }
 
-  MethodKey key(String name, String descriptor) {
-    MethodKey.Named names = keys.get(descriptor);
-    if (names == null) names = keys.computeIfAbsent(descriptor, MethodKey.Named::new);
-    return names.key(name);
-  }
+  MethodKey key(String name, String descriptor) { return keys.key(name, descriptor); }
 
   /** Asked about the library object behind most arguments. A class value takes dozens of instructions in C1's code. */
   static String hostType(Class<?> c) {
@@ -215,9 +210,12 @@ final class Vm {
 
   void trim() {
     files.forEach(DexFile::clearCaches);
+    for (DexClass c : classes.values()) c.methods.trim();
     ArmRuntime arm = natives.started();
     if (arm != null) arm.mem.trim();
     Scratch.clear();
+    Hosts.trim();
+    Members.trim();
     Gpu.idle();
   }
   int loaded() { return classes.size(); }
@@ -611,24 +609,24 @@ final class Vm {
 
   Object invoke(int opcode, MethodRef m, Object[] words, String caller) {
     Object receiver = opcode == 0x71 ? null : Objects.requireNonNull(ref(words[0]));
-    return dispatch(opcode == 0x6e || opcode == 0x72 ? receiverType(receiver, m) : m.owner(),
+    return dispatch(opcode == 0x6e || opcode == 0x72 ? receiverType(receiver, m.owner()) : m.owner(),
         key(m.name(), m.descriptor()), receiver, words, caller);
   }
 
   /** The class whose method a virtual call on a receiver names. */
-  String receiverType(Object receiver, MethodRef m) {
+  String receiverType(Object receiver, String named) {
     String owner = type(receiver);
     // A host interface can be the public contract of a nonpublic JDK implementation.
-    if (owner.equals(m.owner()) || !HostApi.boot(m.owner())) return owner;
-    if (!(receiver instanceof Obj || receiver instanceof Type)) return m.owner();
-    if (m.owner().equals("Ljava/lang/Object;")) return owner; // which may have its own toString
+    if (owner.equals(named) || !HostApi.boot(named)) return owner;
+    if (!(receiver instanceof Obj || receiver instanceof Type)) return named;
+    if (named.equals("Ljava/lang/Object;")) return owner; // which may have its own toString
     // The engine's own classes answer for the interfaces they implement (ServiceLoader as an Iterable).
-    return HostApi.boot(owner) && !HostApi.virtual(owner) ? m.owner() : owner;
+    return HostApi.boot(owner) && !HostApi.virtual(owner) ? named : owner;
   }
 
   /** A call by name with boxed words: from the framework, reflection and natives, and every call the platform answers. */
   Object dispatch(String owner, MethodKey k, Object receiver, Object[] words, String caller) {
-    String name = k.name, descriptor = k.descriptor, key = k.key;
+    String name = k.name, descriptor = k.descriptor, key = k.text();
     if (receiver instanceof Obj obj && obj.data instanceof GuestMember member && !(receiver instanceof Inst))
       { if (member.matches(key)) return member.call(this, key, words, caller); }
     else if (receiver instanceof Obj o && o.data instanceof Dynamic.Target t && t.matches(key)) return t.call(this, key, words);
@@ -724,7 +722,7 @@ final class Vm {
     try {
       if ((m.access & 0x100) != 0) {
         Object[] values = Interpreter.box(m.key, !m.isStatic(), p, r);
-        Object result = Kit.has(m.owner.type) ? KitNatives.call(this, m.owner.type, m.key.key, values) : natives.invoke(m.owner.type, m.key.key, m.access, values);
+        Object result = Kit.has(m.owner.type) ? KitNatives.call(this, m.owner.type, m.key.text(), values) : natives.invoke(m.owner.type, m.key.text(), m.access, values);
         return store(result, m.key.returns, p, m);
       }
       if (m.code == 0) throw new Thrown(new AbstractMethodError(m.toString()));

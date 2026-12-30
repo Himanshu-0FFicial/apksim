@@ -17,7 +17,7 @@ final class Jit {
    * The same from the first touch or key on. Compiling costs a launch more than it saves, as most of what runs then never
    * runs again, and an app that nobody touches needs no memory for it. Afterwards a scroll is what somebody waits for.
    */
-  static final long USED = Math.min(THRESHOLD, Long.getLong("apksim.art.jitUsed", 500));
+  static final long USED = Math.min(THRESHOLD, Long.getLong("apksim.art.jitUsed", 2000));
   private static final boolean TRACE = Boolean.getBoolean("apksim.art.jitTrace");
   /** Checks want failures in the open and no races with a compiler thread. */
   private static final boolean SYNC = Boolean.getBoolean("apksim.art.jitSync");
@@ -169,7 +169,7 @@ final class Jit {
       bytes.addAndGet(file.length);
       methods.incrementAndGet();
       if (TRACE) System.err.printf("[jit] %s%s %d units, %d bytes, %.2f ms%n", m, osr < 0 ? "" : " at " + osr,
-          m.insns.length - 1, file.length, (System.nanoTime() - start) / 1e6);
+          m.insns().length - 1, file.length, (System.nanoTime() - start) / 1e6);
     } catch (RuntimeException | LinkageError e) {
       // Whatever a compile fails with, the method stays interpreted and the compiler thread goes on.
       if (SYNC && !(e instanceof JitMethod.Unsupported) && !(e instanceof IllegalStateException)) throw e;

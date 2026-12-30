@@ -11,6 +11,8 @@ final class TypeLink {
   private DexClass cls;
   private volatile boolean resolved;
 
+  /** The answers of a class that nobody has asked about, never written to. */
+  static final TypeLink[] EMPTY = new TypeLink[1];
   private static int ids;
   /** Spreads types over the per-class answers. Equal numbers only cost speed. */
   private final int id = ids++;
@@ -53,6 +55,7 @@ final class TypeLink {
    * that another thread replaced meanwhile loses an answer, which is found again.
    */
   private TypeLink[] with(TypeLink[] table) {
+    if (table == EMPTY) table = new TypeLink[4];
     int size = table.length;
     while (size < 128) {
       TypeLink there = table[id & table.length - 1];

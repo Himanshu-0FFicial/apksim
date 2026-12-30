@@ -196,13 +196,17 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   Headless mode draws the first frame and screenshots. Before reporting the frame, Main checks again
   for worker failures during rasterization. The EGL fixture exposed a race in one-shot launches when a
   surface callback failed after the initial check. Frame counts include layout updates without pixels.
-- `art/jvm.options` starts at 16 MiB with `-XX:NewRatio=2 -XX:MaxNewSize=48m` (replacing `-Xmn8m` to cut
-  startup minor GCs while shrinking idle footprint after `IdleTrim` by 1–5 MiB; 48 MiB is only reached by a standby's heap, "ART
-  standbys", and by busy apps). Do not raise `-Xms` for a faster launch: the serial collector never shrinks the heap below its initial
+- `art/jvm.options` starts at 24 MiB with a fixed young generation of 16 (`-Xmn16m -XX:SurvivorRatio=2`, 8 MiB of eden and two
+  survivor spaces of 4). A scroll in Compose keeps about 3 MiB alive from one collection to the next. With the 2.4 MiB
+  survivor spaces of `NewRatio=2` the rest became garbage of the old generation, which only a full collection frees: 124
+  against 156 MB at the worst moment of the sample's scroll, for the same frame times. `-Xmn12m` was worse again. Do not raise `-Xms` for a faster launch: the serial collector never shrinks the heap below its initial
   size, and with 144 MiB the sample stayed at 132 MB at rest instead of 91. Two C1 threads, and
   `CompileThresholdScaling` 0.1 for the classes `Jit` makes: what it compiled has run 3,000 instructions already. Serial GC, C1, and
   `-XX:ReservedCodeCacheSize=128m` (virtual reservation so long multi-test Compose runs do not exhaust the
-  code cache). The heap limit is 512 MiB, and `Jit` uses up to 2 background compiler threads. Native
+  code cache). The heap limit is 512 MiB, and `Jit` uses up to 2 background compiler threads. `C1MaxInlineSize=12` (35 again
+  with native code, whose page lookups must be inlined) leaves less compiled code and fewer debug tables. The launcher adds
+  `MemLimit,...,8m~stop` on JDK 22 and newer (`ART_LIMIT` in `scripts/art-jdk.sh`): C1 took 35 MB for one generated method of
+  the sample, and malloc keeps such pages. About six methods of it stay in the JVM's interpreter. JDK 17 does not know the command. Native
   launches add `art/jvm-native.options` for a 1 GiB heap limit and a larger code cache.
   An APK with `libflutter.so` also gets `art/jvm-c2.options`, the JVM's optimizing compiler (`ART_C2` in the launcher,
   `art_jdk.computes_natively`), and so does one whose `assets/index.android.bundle` does not start with Hermes' magic number:
@@ -225,6 +229,13 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   as the cases of a switch. Skia's stages call each other that way, the pieces grew over unrelated functions, and the first tap in
   the Flutter gallery took 1.1 s instead of 0.45 s. No app gained from it. `jvm-c2.options` keeps the slow path of a memory access
   out of line and turns uncommon traps off, which cost recompilations: 8 to 15% fewer instructions.
+- **What an app at rest holds.** Heap dumps of the sample had 36 MB alive, 10 of it strings. Now 29 (33 after a scroll, from 42):
+  `MethodKey.Table` is one flat table where each descriptor had a map of names, and a key makes its joined text only when asked.
+  `DexClass.Fields` keeps three numbers for a declared field until it is used. `Hierarchy.Lines` finds a line of `platform.txt` by hash
+  in the mapped file. `Vm.trim` also drops the copies of code units, which the next call reads anew, and what `Hosts` and `Members` can find again.
+  Empty per-class lookup tables are shared. `JarFiles` maps `kit.dex`, `resources.arsc` and `platform.txt`, stored uncompressed, from the jar.
+  `HeapPages` gives the heap's empty pages back during a collection at rest, with the default engine's `native/heaptrim.c`.
+  Not changed: a guest object is 48 bytes and up to two arrays, and the archive keeps 27,000 strings of classes most apps never load (2 MB).
 - The build runs `ClassArchive`, which writes `work/art.jsa` (a static CDS archive of the engine's and the JDK's classes, from
   three fixtures' class lists plus every class of the jar) and `work/art.options`, which the launchers pass when it exists.
   On a Mac it is dumped for 16 TB (`-XX:SharedBaseAddress`) and mapped with `ArchiveRelocationMode=0`, as train.sh does for

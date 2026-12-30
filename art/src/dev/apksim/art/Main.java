@@ -688,6 +688,7 @@ public final class Main {
         for (int i = 0; i < Math.min(4, e.getCause().getStackTrace().length); i++) System.err.println("  host " + e.getCause().getStackTrace()[i]);
       Standby.exit(10);
     }
+    if (vm != null) vm.stack.where(t, null);
     if (t instanceof IOException || t instanceof IllegalArgumentException || t instanceof UnsupportedOperationException || t instanceof IndexOutOfBoundsException) {
       System.err.println("[apksim] art: " + t.getMessage());
       for (Throwable frame : t.getSuppressed()) System.err.println("  " + frame.getMessage());
@@ -976,7 +977,7 @@ public final class Main {
         int shown = app.frames();
         IdleTrim trim = new IdleTrim(new IdleTrim.Heap() {
           @Override public long used() { return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory(); }
-          @Override public void collect() { vm.trim(); System.gc(); }
+          @Override public void collect(boolean rest) { vm.trim(); if (rest) HeapPages.collect(); else System.gc(); }
         }, System::nanoTime);
         Control.Request held = null;
         var settling = new java.util.ArrayList<Settle>();

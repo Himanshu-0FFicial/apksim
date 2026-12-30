@@ -831,6 +831,16 @@ public final class DexFile {
     }
   }
 
+  /** Whether the field has this name and type, worked out without making either string. */
+  public boolean fieldIs(int idx, String name, String type) {
+    int p = fieldIds + idx * 8;
+    return isString(i32(p + 4), name)
+        && (shared.typeNames == null ? isString(i32(typeIds + u16(p + 2) * 4), type) : type(u16(p + 2)).equals(type));
+  }
+
+  /** The first character of a field's type: L or [ for a reference. */
+  public char fieldKind(int idx) { return type(u16(fieldIds + idx * 8 + 2)).charAt(0); }
+
   public FieldRef field(int idx) {
     FieldRef[] all = shared.fields;
     if (all == null) shared.fields = all = new FieldRef[field32(0x50)];

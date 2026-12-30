@@ -23,7 +23,8 @@ final class IdleTrim {
 
   interface Heap {
     long used();
-    void collect();
+    /** rest: nothing was drawn for a moment, so the heap's empty pages can go back to the system too. */
+    void collect(boolean rest);
   }
 
   private final Heap heap;
@@ -56,12 +57,12 @@ final class IdleTrim {
       // Preserve the normal rate up to 32 MiB. Ramp from there to the quiet-app
       // budget at 64 MiB, even if a periodic timer leaves no 100 ms idle window.
       double weight = Math.min(10, garbage + 3 * Math.max(0, garbage - 2));
-      if (live < 0 || garbage >= 1 && (now - last) * weight >= 500.0 * took) collect(now);
+      if (live < 0 || garbage >= 1 && (now - last) * weight >= 500.0 * took) collect(now, false);
       else busy = now + TimeUnit.SECONDS.toNanos(1);
     } else if (idle > 100 && now - gap() >= 0 && heap.used() - live >= BUSY_WORTH) {
-      collect(now);
+      collect(now, true);
     } else if (now - at >= 0 && idle > 100) {
-      if (live < 0 || heap.used() - live >= WORTH) collect(now);
+      if (live < 0 || heap.used() - live >= WORTH) collect(now, true);
       else {
         // Background threads can still allocate. Look again, less and less often.
         at = now + pause;
@@ -77,8 +78,8 @@ final class IdleTrim {
   /** No earlier than any quiet app's next collection, and not before the first one has said what stays. */
   private long gap() { return live < 0 ? at : Math.max(next, frame + GAP); }
 
-  private void collect(long now) {
-    heap.collect();
+  private void collect(long now, boolean rest) {
+    heap.collect(rest);
     live = heap.used();
     last = clock.getAsLong();
     took = last - now;

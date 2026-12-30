@@ -37,11 +37,33 @@ public final class VmTest {
     }
   }
 
+  private static boolean lacking;
+
+  /** A call that the engine lacks names the app's methods which led to it, each once, however they ran. */
+  private static void unsupported() throws Exception {
+    lacking = true;
+    Vm vm = vm("vm");
+    try (var threads = vm.threads) {
+      vm.callStatic(OWNER, "run", "()Ljava/lang/String;");
+      throw new AssertionError("answered floorMod");
+    } catch (UnsupportedOperationException e) {
+      vm.stack.where(e, null); // as at the end of the app: nothing is left to say
+      List<String> path = java.util.Arrays.stream(e.getSuppressed()).map(Throwable::getMessage).toList();
+      if (path.size() != 2 || !path.get(0).startsWith("in " + OWNER) || !path.get(1).startsWith("in " + OWNER + ".run()"))
+        throw new AssertionError("the way to an unsupported call: " + path);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    HostHooks.TABLE.on("Ljava/lang/Math;", "floorMod(II)I", (vm, self, a) -> {
+      if (lacking) throw new UnsupportedOperationException("floorMod");
+      return Math.floorMod((int) a[0], (int) a[1]);
+    });
     List<String> lines = Files.readAllLines(Path.of("testapks/vm-fixture/expected.txt"));
     int rounds = args.length > 0 ? Integer.parseInt(args[0]) : 60;
     check(vm("vm"), lines, rounds);
     check(vm("dynamic"), lines, rounds); // lambdas and string templates as call sites
+    unsupported();
     System.out.println("ART language semantics passed");
   }
 }

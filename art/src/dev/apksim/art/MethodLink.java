@@ -12,10 +12,13 @@ final class MethodLink extends CallTarget {
    */
   record Cached(MethodLink link, DexClass cls, DexMethod method, CallTarget target) {}
   private static final Cached NONE = new Cached(null, null, null, null);
+  /** The lookups of a class that none has asked, never written to. */
+  static final Cached[] EMPTY = new Cached[1];
   private static int ids;
 
   final Vm vm;
-  final MethodRef ref;
+  /** The class that the reference names. */
+  final String owner;
   final MethodKey key;
   final int kind;
   /** The calling class where the answer depends on it, else null. */
@@ -43,12 +46,12 @@ final class MethodLink extends CallTarget {
 
   MethodLink(Vm vm, MethodRef ref, int kind, DexClass caller) {
     this.vm = vm;
-    this.ref = ref;
+    owner = ref.owner().intern();
     this.kind = kind;
     this.caller = caller;
     key = vm.key(ref.name(), ref.descriptor());
     words = key.words.length + (kind == STATIC ? 0 : 1);
-    nothing = kind == DIRECT && key == vm.constructorKey && ref.owner().equals("Ljava/lang/Object;");
+    nothing = kind == DIRECT && key == vm.constructorKey && owner.equals("Ljava/lang/Object;");
   }
 
   /** Reflection checks the access rights of the class that calls it. */
@@ -73,6 +76,7 @@ final class MethodLink extends CallTarget {
     Cached k = new Cached(this, c, m, m == null ? this : m);
     synchronized (c.cacheLock()) {
       Cached[] all = c.lookups;
+      if (all == EMPTY) c.lookups = all = new Cached[4];
       if (all[id & all.length - 1] != null && all.length < 256) {
         Cached[] more = new Cached[all.length * 2];
         for (Cached old : all) if (old != null) more[old.link.id & more.length - 1] = old;
@@ -85,8 +89,8 @@ final class MethodLink extends CallTarget {
 
   private DexMethod resolve(Inst receiver) {
     if (key.intrinsic) return null;
-    String owner = kind == VIRTUAL ? receiver.type : ref.owner();
-    DexClass named = vm.definition(ref.owner());
+    String owner = kind == VIRTUAL ? receiver.type : this.owner;
+    DexClass named = vm.definition(this.owner);
     DexMethod declared = named == null ? null : named.declared(key), m;
     if (kind == VIRTUAL) m = receiver.cls.select(declared, key);
     else if (named == null) return null;
@@ -108,7 +112,6 @@ final class MethodLink extends CallTarget {
   }
 
   private DexMethod linkStatic() {
-    String owner = ref.owner();
     DexClass d = vm.definition(owner);
     DexMethod m = d == null ? null : d.declared(key);
     if (m == null) {
@@ -168,10 +171,10 @@ final class MethodLink extends CallTarget {
       if (call != null) return Vm.store(call.run(this, receiver, p, r), key.returns, p, this);
     }
     Object[] w = Interpreter.box(key, kind != STATIC, p, r);
-    Object result = vm.dispatch(kind == VIRTUAL ? vm.receiverType(w[0], ref) : ref.owner(), key,
+    Object result = vm.dispatch(kind == VIRTUAL ? vm.receiverType(w[0], owner) : owner, key,
         kind == STATIC ? null : w[0], w, caller == null ? null : caller.type);
     return Vm.store(result, key.returns, p, this);
   }
 
-  @Override public String toString() { return ref.toString(); }
+  @Override public String toString() { return owner + "." + key; }
 }

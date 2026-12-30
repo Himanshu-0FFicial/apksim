@@ -777,7 +777,7 @@ only for methods it resolves. Reading `stats` does not create those records for 
 
 Every method starts in the interpreter. One that has executed 3,000 instructions, or a loop still running after 1,024
 turns, is compiled on a background thread to a JVM class. Later calls use it, and a running loop moves over at its next
-turn. From the first touch or key on, 500 instructions are enough, and the methods that passed that during the launch are
+turn. From the first touch or key on, 2,000 instructions are enough, and the methods that passed that during the launch are
 compiled in the background: a launch runs most of its code once, and what comes after it is what somebody waits for. A
 library method called 48 times from one place gets a direct JDK call there. All of this
 happens in plain Java on JDK 17 and newer, and no app code is kept between launches. For a suspected miscompile, compare with
@@ -787,7 +787,7 @@ java @art/jvm.options -Dapksim.art.jit=false -jar work/art.jar --headless app.ap
 java @art/jvm.options -Dapksim.art.jitSync=true -Dapksim.art.jitThreshold=0 -jar work/art.jar --headless app.apk   # compile all
 ```
 
-Compiled code contains the small methods it calls, up to 40 code units each: Compose makes some 59,000 calls to draw a frame of a
+Compiled code contains the small methods it calls, up to 24 code units each: Compose makes some 59,000 calls to draw a frame of a
 scrolling list, half of them to methods of at most 8 units. A call that could reach several methods contains the one it has
 always reached, behind a check. Stack traces show every method as if it had been called. `-Dapksim.art.inline=0` turns this off.
 

@@ -1370,7 +1370,7 @@ if [[ -n "${ENGINE:-}" ]]; then
       if [[ " ${EXTRA[*]-} " == *" -Dapksim.headless=true "* ]]; then REST=(--standby); else REST=(--standby windowed); fi
     fi
     if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
-    "$ART_EXEC" ${ART_LISTEN[@]+"${ART_LISTEN[@]}"} ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} "$JAVA" "@$ROOT/art/jvm.options" ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} \
+    "$ART_EXEC" ${ART_LISTEN[@]+"${ART_LISTEN[@]}"} ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} "$JAVA" "@$ROOT/art/jvm.options" ${ART_LIMIT[@]+"${ART_LIMIT[@]}"} ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} \
       ${ART_PROPS[@]+"${ART_PROPS[@]}"} ${ART_NATIVE:+"@$ROOT/art/jvm-native.options"} \
       ${ART_C2:+"@$ROOT/art/jvm-c2.options"} \
       ${ART_DEBUG:+"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$ART_DEBUG"} \

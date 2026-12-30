@@ -49,7 +49,7 @@ final class Standby {
     if (windowed) Display.warmUp();
     System.gc();
     Thread.sleep(20); // what the first one queued: the app's compiled classes go with the second
-    System.gc();
+    HeapPages.collect();
     roomForLaunch();
     long ready = System.nanoTime(), idle = Long.getLong("apksim.standbyIdle", 3600);
     System.err.println("[apksim] standby: ready");

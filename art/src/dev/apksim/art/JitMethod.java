@@ -32,7 +32,7 @@ final class JitMethod {
   }
 
   /** Sizes in 16-bit units of methods written in place of a call, and of all those in one method. */
-  private static final int SMALL = Integer.getInteger("apksim.art.inline", 40), GUARDED = SMALL * 3 / 5, BUDGET = 600, DEEP = 5, ROOM = 12_000;
+  private static final int SMALL = Integer.getInteger("apksim.art.inline", 24), GUARDED = SMALL * 3 / 5, BUDGET = 600, DEEP = 5, ROOM = 12_000;
 
   // Register contents. ZERO is both 0 and null.
   private static final byte UNSET = 0, INT = 1, REF = 2, ZERO = 3, WIDE = 4, MIXED = 5;
@@ -90,7 +90,6 @@ final class JitMethod {
   private final boolean[] early;
   private static final int INST = 3;
   private ClassBytes.Label[] labels;
-  private ClassBytes.Label epilogueStart;
 
   /** The compiler of a method, with its class file. */
   static JitMethod of(Vm vm, DexMethod m, int osr) {
@@ -540,7 +539,7 @@ final class JitMethod {
     }
   }
 
-  /** Dispatches each try item's exceptions, then unlocks or notes the method on the way out. */
+  /** Dispatches each try item's exceptions, then unlocks on the way out. */
   private void handlers(List<Object[]> ranges, ClassBytes.Label bodyStart, ClassBytes.Label bodyEnd, boolean locked) {
     Map<Integer, ClassBytes.Label> stubs = new HashMap<>();
     ClassBytes.Label rethrow = new ClassBytes.Label();
@@ -576,17 +575,14 @@ final class JitMethod {
     body.local(ALOAD, thrown);
     body.type(0xc0, "java/lang/Throwable");
     body.op(0xbf);
+    // Without a handler, C1 keeps no locals for the places that can throw: a sixth of what compiled code takes.
+    if (!locked) return;
     ClassBytes.Label end = mark(), last = new ClassBytes.Label();
     // Handlers' own code is covered too: caught() throws on what is not a guest exception.
-    epilogueStart = last;
     body.handler(last);
-    if (locked) {
-      body.local(ALOAD, lockLocal);
-      self();
-      rt("exit", "(" + O + "L" + CODE + ";)V");
-    }
-    constant(m, "L" + P + "DexMethod;");
-    rt("note", "(Ljava/lang/Throwable;L" + P + "DexMethod;)Ljava/lang/Throwable;");
+    body.local(ALOAD, lockLocal);
+    self();
+    rt("exit", "(" + O + "L" + CODE + ";)V");
     body.op(0xbf);
     body.range(bodyStart, end, last);
   }
@@ -1099,7 +1095,7 @@ final class JitMethod {
     DexMethod d = fixed(link);
     if (d != null) return new Known(d, null, null);
     if (link.kind != MethodLink.VIRTUAL || link.key.intrinsic || link.cache.method() == null) return null;
-    DexClass named = vm.definition(link.ref.owner());
+    DexClass named = vm.definition(link.owner);
     if (named != null && !named.isInterface) {
       d = named.declared(link.key);
       if (d != null && !d.isStatic() && !d.owner.isInterface && (d.code != 0 || (d.access & 0x100) != 0)) {
@@ -1113,7 +1109,7 @@ final class JitMethod {
 
   private DexMethod fixed(MethodLink link) {
     if (link.kind == MethodLink.STATIC) return link.target;
-    String owner = link.ref.owner();
+    String owner = link.owner;
     if (link.key.intrinsic) return null;
     DexClass named = vm.definition(owner);
     DexMethod d = named == null ? null : named.declared(link.key);

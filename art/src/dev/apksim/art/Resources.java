@@ -78,15 +78,6 @@ final class Resources {
   // The platform's own theme data, built into the engine (scripts/art-framework-table.py). Files stay compressed.
   // The build unpacks framework.zip, so each is a file of art.jar that is read when it is asked for.
   private static byte[] platformFile(String name) {
-    if (!name.equals("resources.arsc")) return read(name);
-    byte[] known = platformTable;
-    return known != null ? known : (platformTable = read(name));
-  }
-
-  /** Every app reads it. A standby has it ready for the one that comes. */
-  private static byte[] platformTable;
-
-  private static byte[] read(String name) {
     try (var in = Resources.class.getResourceAsStream("framework/" + name)) {
       return in == null ? null : in.readAllBytes();
     } catch (IOException e) { throw new UncheckedIOException(e); }
@@ -99,9 +90,9 @@ final class Resources {
   private synchronized Table table(int id) {
     Table t;
     if (id >>> 24 == 1) {
-      byte[] built = platform == null ? platformFile("resources.arsc") : null;
+      ByteBuffer built = platform == null ? JarFiles.resources() : null;
       if (platform == null && built == null) throw new IllegalStateException("art.jar lacks framework/resources.arsc, run scripts/build-art.sh");
-      if (platform == null) platform = new Table(ByteBuffer.wrap(built).order(ByteOrder.LITTLE_ENDIAN), true, this::wanted);
+      if (platform == null) platform = new Table(built.order(ByteOrder.LITTLE_ENDIAN), true, this::wanted);
       t = platform;
     } else t = app();
     return t;

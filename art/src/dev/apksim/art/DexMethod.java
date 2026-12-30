@@ -102,5 +102,5 @@ class DexMethod extends CallTarget {
     return result;
   }
 
-  @Override public String toString() { return owner.type + "." + key.key; }
+  @Override public String toString() { return owner.type + "." + key.text(); }
 }

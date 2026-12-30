@@ -82,9 +82,9 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Writing the call classes failed.' }
   & $jar --create --file $new --manifest $manifest --main-class dev.apksim.art.Main -C $classes .
   if ($LASTEXITCODE -ne 0) { throw 'Creating art.jar failed.' }
-  # Single pictures are read from the middle of this font, so it is stored as it is.
-  & $jar --update --no-compress --file $new -C (Join-Path $root 'art/res') dev/apksim/art/fonts/NotoColorEmoji.ttf
-  if ($LASTEXITCODE -ne 0) { throw 'Storing the emoji font failed.' }
+  # Single pictures are read from the middle of this font, and the other two are mapped (JarFiles.java), so all are stored as they are.
+  & $jar --update --no-compress --file $new -C $classes dev/apksim/art/fonts/NotoColorEmoji.ttf -C $classes dev/apksim/art/kit.dex -C $classes dev/apksim/art/framework/resources.arsc -C $classes dev/apksim/art/platform.txt
+  if ($LASTEXITCODE -ne 0) { throw 'Storing the large files failed.' }
   # Do not put the service plugin adapter on the interpreter's class path.
   $adapter = Join-Path $scratch 'adapter'
   $pluginSources = foreach ($dir in 'art/plugin', 'runtime/src/main/java/dev/apksim/plugin', 'art/kit/src/org/json') {
