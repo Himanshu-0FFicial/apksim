@@ -40,6 +40,7 @@ final class JarFiles {
   private static void map() {
     if (mapped) return;
     mapped = true;
+    if (System.getProperty("os.name", "").startsWith("Windows")) return; // it would copy each to a file first (ApkIndex.mapEntry)
     try {
       Path jar = Path.of(JarFiles.class.getProtectionDomain().getCodeSource().getLocation().toURI());
       if (!Files.isRegularFile(jar)) return;

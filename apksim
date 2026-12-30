@@ -1334,6 +1334,7 @@ if [[ -n "${ENGINE:-}" ]]; then
           [[ -n "$ART_MAGIC" && "$ART_MAGIC" != c61fbc03 ]] && ART_C2=1 ;;
       esac
     fi
+    [[ -z "$ART_C2" ]] || ART_LIMIT=()  # the optimizing compiler needs more for one method
     [[ "$STATE" == /* ]] || STATE="$PWD/$STATE"  # the sandbox moves to /
     ART_ARCHIVE=()
     if [[ ! -f "$ROOT/work/release" && -r "$ROOT/work/art.options" ]]; then

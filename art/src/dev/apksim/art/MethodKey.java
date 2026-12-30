@@ -26,6 +26,16 @@ final class MethodKey {
     private volatile MethodKey[] table = new MethodKey[1 << 13];
     private int size;
 
+    /** Reads each entry once: another thread may fill the empty one that ends the search. */
+    private static MethodKey find(MethodKey[] t, String name, String descriptor) {
+      int h = 31 * name.hashCode() + descriptor.hashCode();
+      for (int at = (h ^ h >>> 15) & t.length - 1; ; at = at + 1 & t.length - 1) {
+        MethodKey k = t[at];
+        if (k == null || k.name.equals(name) && k.descriptor.equals(descriptor)) return k;
+      }
+    }
+
+    /** Where a key is or belongs. Only for the thread that may add one. */
     private static int slot(MethodKey[] t, String name, String descriptor) {
       int h = 31 * name.hashCode() + descriptor.hashCode(), at = (h ^ h >>> 15) & t.length - 1;
       for (MethodKey k; (k = t[at]) != null && !(k.name.equals(name) && k.descriptor.equals(descriptor)); ) at = at + 1 & t.length - 1;
@@ -33,15 +43,13 @@ final class MethodKey {
     }
 
     MethodKey key(String name, String descriptor) {
-      MethodKey[] t = table;
-      MethodKey known = t[slot(t, name, descriptor)];
+      MethodKey known = find(table, name, descriptor);
       return known != null ? known : add(name, descriptor);
     }
 
     /** For tests: whether anybody has named a method with this descriptor. */
     boolean knows(String descriptor) {
-      MethodKey[] t = table;
-      return t[slot(t, "", descriptor)] != null;
+      return find(table, "", descriptor) != null;
     }
 
     private synchronized MethodKey add(String name, String descriptor) {

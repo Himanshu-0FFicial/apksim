@@ -275,7 +275,7 @@ final class DexClass {
     void trim() {
       for (int i = 0; i < resolved.length(); i++) {
         DexMethod m = resolved.get(i);
-        if (m != null) m.insns = null;
+        if (m != null && !(m instanceof DexMethod.Observed)) m.insns = null; // those have markers in theirs
       }
     }
 

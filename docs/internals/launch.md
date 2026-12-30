@@ -206,7 +206,7 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   code cache). The heap limit is 512 MiB, and `Jit` uses up to 2 background compiler threads. `C1MaxInlineSize=12` (35 again
   with native code, whose page lookups must be inlined) leaves less compiled code and fewer debug tables. The launcher adds
   `MemLimit,...,8m~stop` on JDK 22 and newer (`ART_LIMIT` in `scripts/art-jdk.sh`): C1 took 35 MB for one generated method of
-  the sample, and malloc keeps such pages. About six methods of it stay in the JVM's interpreter. JDK 17 does not know the command. Native
+  the sample, and malloc keeps such pages. About six methods of it stay in the JVM's interpreter. JDK 17 does not know the command, and with `jvm-c2.options` there is no limit. Native
   launches add `art/jvm-native.options` for a 1 GiB heap limit and a larger code cache.
   An APK with `libflutter.so` also gets `art/jvm-c2.options`, the JVM's optimizing compiler (`ART_C2` in the launcher,
   `art_jdk.computes_natively`), and so does one whose `assets/index.android.bundle` does not start with Hermes' magic number:
