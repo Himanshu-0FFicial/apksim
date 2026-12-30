@@ -64,7 +64,7 @@ def test_jar(tmp):
     sources = list((ROOT / "art/test").rglob("*.java"))
     subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", JAR, "-d", tmp, *sources], check=True)
     tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "VmTest", "FrameworkTest", "GuestFilesTest", "ResourcesTest", "ThreadTest", "GraphicsTest", "EglMappingTest", "TextTest"]
-    tests += ["RegionTest", "IdleTrimTest", "ClassArchiveTest", "StatsTest"]
+    tests += ["RegionTest", "IdleTrimTest", "HeapPagesTest", "ClassArchiveTest", "StatsTest"]
     tests += ["ArtMovieTest", "MovieFramesTest", "SurfaceMovieTest"]
     tests.append("FontsTest")
     tests += ["HostCodeTest", "DexIndexTest"]
