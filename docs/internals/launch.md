@@ -448,6 +448,35 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   launch that translates everything on its main thread (`-Dapksim.classCache=false`: no cache and no load hints, so
   nothing is translated ahead) took ~1.55 s, ~1.15 s since. After a change to the translator the cache's load hints
   are borrowed from the old key's folder, and worker threads translate their classes ahead (translator-and-caches.md).
+- **ComposeApp warm launch, 2026-12-31 (issue 1018):** the packaged macOS arm64 `v0.111.0` runtime
+  (`eb7edc617a6e6b68ac00d38b2e2e8e07e6199ce4`), with its debug ComposeApp APK
+  (`apksim-testapp-0.111.0.apk`, SHA-256 `27d88dfd2ffc927d23714a481be8dbc29535d1336f2957a22881c9f2a8636df0`),
+  trained for both the framework and this APK. MacBook Air M5, 10 cores, 16 GB, macOS 26.6.2;
+  no imposed CPU load; after the runs, memory pressure was level 1 and load average about 2.4.
+  `bench.py 10 APK --warm --headless --mem` gave first frame **226 ms median** (218-594 ms, 10/10 launches),
+  **88 MB** idle footprint 5 s after first frame (past the idle trim), and **51 MB** waiting standby.
+  The 594 ms launch shows why a single launch is a poor comparison.
+
+  A separate warmed `-Dapksim.timing=verbose` launch, excluded from those ten, marked `handoff` 10 ms,
+  `apk-indexed` 19, `setup-app-state` 26, `native-lib-dir-done` 50, `device-identity` 74,
+  `install-state` 98, `framework-ready` 108, `activity-resumed` 140 and `first-frame` 234.
+  Parsing and native-library setup finish before the app's Application is attached; `device-identity` runs
+  after it is attached. Thus first app code starts somewhere in the **50-74 ms** interval, or about
+  **21-32%** of this launch before app code and **68-79%** afterward, including further runtime work.
+  The exact entry is not marked. The largest named remaining interval is `activity-resumed` to
+  `first-frame`, **94 ms**; the initial Compose frame's layout and raster work is a concrete target
+  for a finer trace. Even eliminating every pre-app millisecond would leave this launch above 100 ms.
+
+  To compare a configuration, two isolated copies of that release and trained state alternated six
+  warm launches each (AB/BA order). Full tiered compilation on the second copy
+  (`APKSIM_STANDBY_C2=1`) gave **285.5 ms** first frame (269-307), against C1's **226 ms**
+  (223-252); all 12 launches marked `handoff` (10-18 ms). Idle footprint was **96 vs 89 MB** and
+  standby **56 vs 51 MB** (medians, 5 s after first frame). Each launch then tapped the Shader tab
+  and measured three seconds with `frames`:
+  median per-run interval p50 **8.3 vs 8.3 ms**, p95 **9.05 vs 9.6 ms**, p99 **10.7 vs 10.65 ms**
+  (C2 vs C1); **96.5% vs 94.5%** of frames stayed on the 120 Hz pace. Six pairs do not establish
+  a frame-rate gain, while C2 cost about 60 ms of startup and 12 MB with its standby. The CI
+  startup threshold was not changed. These are headless guest-frame intervals, not host display presentation.
 - Not tried: a standby prepared for the last APK (classes defined, resources parsed: ~40 ms more, but a second
   standby's memory for rebuilt APKs), per-APK AOT caches for app classes, WhiteBox-queued JIT of last launch's hot
   methods.
