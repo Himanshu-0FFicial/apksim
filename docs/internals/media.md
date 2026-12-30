@@ -37,7 +37,7 @@ two key frames. The class also has two tests restricted to Robolectric by their 
 
 ART MediaPlayer presents local video to a Surface on a Handler, using the extractor's presentation
 index and batches of at most eight frames scaled to fit within 640 by 640. VideoView uses this player.
-Prepare checks the first frame, including when no Surface is attached. Playback is silent and decoding
+Prepare checks the first frame, including when no Surface is attached. Decoding
 can block the looper. Seeking selects the nearest picture without distinguishing sync modes.
 
 With the decoder configured, MediaCodecList exposes the two synchronous Surface decoders that
@@ -49,6 +49,28 @@ boolean overload uses the sample presentation time converted to nanoseconds.
 Flush drops outstanding buffers and queued pictures. No secure, async, encoder or raw output mode.
 Run MediaSamplesTest both with APKSIM_ART_FFMPEG unset and with a trusted FFmpeg path to check
 discovery, errors, playback pixels, seek and completion, extractor-to-codec output and buffer ownership.
+
+ART audio uses one `AudioMixer` per guest. The guest submits accepted AudioTrack writes, decodes
+SoundPool samples on load (the completion callback is posted), and feeds MediaPlayer from its
+extractor in order. The queue targets 1.25 seconds at normal speed or 262,144 frames, whichever
+comes first. Only a seek drops earlier PCM. When a guest callback runs late, real-time completion
+and looping wait for the remaining audio to drain. Virtual clocks still complete at guest time.
+`AudioMediaParityTest` stalls the guest looper past the end of a short AAC clip and a WAV longer
+than the queue. The mixer makes a 10 ms block at a time and makes up for late wakes, up to 90 ms on a speaker (its ring holds
+100 ms) and 1 s in silence. A voice has no sound in blocks that were due before it began, or began again after a seek.
+Listeners get the time a block was due. `lateMixer` in the same test holds the thread back. Only the mixer thread opens, writes and releases
+the CoreAudio output in `libsimaudio`. A test tap sees the mixed 48 kHz stereo PCM before output
+even when headless. Missing speakers leave the guest clocks running. Playback rate uses nearest
+sample resampling, without pitch correction. Ogg support is Opus only. MP3 and ADTS frame offsets
+use the same sample table as MP4. For MediaRecorder, the kit drains simulated input periodically,
+at pause and at stop. A mic switch encodes the previous source up to the switch even if the looper
+was busy. The JVM client's `audio()` receives each voice before stereo mixing, at its effective
+sample rate. The mixer copies the source range consumed each turn, so a blocking write longer
+than the track buffer reaches listeners in order while the writer is still waiting.
+`AudioMediaParityTest` checks a 57,600-frame ramp, the MediaSync startup lock and overdue player
+events. Pass the debug composeapp APK to also check decoded asset and raw resource playback.
+`SoundTest` supplies a host output snapshot, including an empty list, and checks routing.
+`AudioMediaParityTest` plays back synthetic and WAV recordings after switching the mic off.
 
 On macOS ARM64, ART also exposes `MediaCodec` video/audio encoders and decoders (`MacCodecs` / `MediaCodecPeer`),
 persistent encoder input surfaces (`MediaCodec.createPersistentInputSurface`, `setInputSurface`), and `MediaRecorder`

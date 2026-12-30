@@ -7,14 +7,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 The optional [JNI path](../art-jni.md) starts only with `--engine art --allow-native`. `GuestNatives`
 selects one ABI per VM. On macOS and x64 Linux and Windows, APKs with ARM64 libraries and no matching host build use
-`ArmRuntime`, as do launches
-with `--translate-arm64`. `ArmElf` streams ELF segments into `ArmMemory`, resolves dependencies and
+`ArmRuntime`, as do launches with `--translate-arm64`. On an Apple silicon Mac that runtime runs the code on the
+processor when it can ("The ART engine" below). The rest of this section is about the interpreter. `ArmElf` streams ELF segments into `ArmMemory`, resolves dependencies and
 relocations, installs static TLS and runs constructors. `ArmCpu` and `ArmSimd` decode AArch64 in place.
 `ArmJni` maps guest table calls to DEX objects and callbacks. `ArmLibc` handles selected Bionic calls.
 Guest addresses never become host pointers. The interpreter handles guest file descriptors, file
 status after unlink, local socket pairs, a subset of pthread synchronization and NEON shift-accumulate
 instructions. A translated bundled SQLite driver executed opens, prepares and steps on macOS.
-These paths have no external networking or accelerated EGL display. Host JNI remains incompatible
+These paths have no external networking. Their EGL contexts are on the GPU where ANGLE is (rendering.md "ART on the GPU").
+`native/artmetal.m` (`libartmetal.dylib`, built by `build-native.sh`) is the ART engine's Metal renderer, called through
+`java.lang.foreign`. `native/vulkanprobe.c` is in no build: `scripts/art-vulkan-probe.sh` compiles it. Host JNI remains incompatible
 with `--no-network`. An explicit `--translate-arm64` prevents host fallback. Worker shutdown frees the thread's stack and TLS.
 
 `ArmWindow` keeps a native producer's requested buffer size separate from the consumer's. A zero pair
@@ -70,6 +72,46 @@ inlined system calls and host JNI libraries untouched. The standalone bridge als
 Interpreted ARM64 code gets every other property from the guest's `android.os.SystemProperties` (`ArmLibc.property`, #1672), so it
 reads what Java does; the host JNI path has only the API level and the codename.
 Run `python3 scripts/art-issues.py --native --case NativeIds` after rebuilding both the jar and the bridge.
+
+### The ART engine: ARM64 libraries on the processor
+
+`libartelf.dylib` is this directory's ELF loader and bionic shim built with `APKSIM_ART_BRIDGE` and without the parts that
+belong to the default engine (its JNI bridge, windows, GL, assets, audio). `artbridge.c` joins it to the engine's Java:
+
+- **One implementation of Android, two processors.** `ArmRuntime.answer`, `ArmJni`, `ArmLibc`, `ArmWindow` and the rest are
+  the interpreter's, and answer a natively run library too. JNIEnv, JavaVM and every import the engine serves are assembly stubs that
+  save the AAPCS64 argument registers in a `Frame` and call `HostArm.enter(index, frame)`. `ArmMemory` then reads and
+  writes real addresses (`ArmRaw`'s address accessors). It refuses only the first 64 KB, as null with an offset.
+- **Who serves an import** (`HostImports.of`): memory, strings, maths, malloc, pthread, semaphores, clocks, signals and `dl*`
+  are bionic's (a call to Java for each would cost more than it does, and TLS and setjmp must be native). Whatever else `ArmLibc` binds
+  is the engine's, so files, sockets, looper, windows and identity are the guest's. The remainder is bionic's, or missing.
+- **A stub may be on a stack the JVM does not know:** a coroutine's, one the app gave a thread, or the small one a raw `svc`
+  runs on. HotSpot checks sp against the thread's stack, so `on_java_stack` moves to the thread's own: below the sp
+  the `svc` came from, or else half way down. Threads that a library starts get 512 KB more than it asked for.
+- **Threads** attach as daemons at their first call and detach in a key destructor. Thread ids are `0x3fffffff - id` in both ways:
+  a PI futex keeps its owner in 30 bits.
+- **Signals:** `bionic_signals.c` remembers handlers and answers `sigaction`, as in the default engine. HotSpot's own are the ones installed.
+- **Shared mappings** of guest files are `ArmMemory.Alias`: the Java array, a native copy and a snapshot, merged by
+  `sync()` at each call boundary. Only bytes that differ from the snapshot move, so both sides can write to one page.
+  All of a mapping is read then, so unmapping or protecting a part of one succeeds and changes nothing (`in_shared`).
+- **Memory the engine allocates is zeroed**, as the interpreter's is: its strings and structures leave out their last zeros.
+- **Each VM has its own copy** of the dylib and a class loader for it, since the loader's tables are static. The copies
+  are in a temporary folder of the launch. A closed VM's copy stays loaded, with its thread keys (a process has about 500). When
+  fewer than 160 are left, after some 110 small apps, `start0` refuses and later apps of the process are interpreted.
+
+`HostArm.prepare` decides before any code runs. It extracts the libraries and asks `elf_refuses` about each: the page layout,
+with a dry run of `--move-shared-data` on a scratch copy, and a Go build ID. One refusal and the whole app is interpreted, with
+the reason in the log. `--translate-arm64` never gets here, and neither do `--no-network` and `--network replay`: a native
+library could connect past the engine. Child DEX loaders keep the interpreter's path and its three options.
+
+The way is a property of the VM, so a check can hold both to the same answers: `NativeWay.enable` in the Java tests
+follows `-Dapksim.art.test.native=true` and fails if the libraries ran the other way.
+
+Checked on an Apple silicon Mac: `HostArmTest` (JNI both ways, two VMs, shared arrays and parts of them, bad addresses, apps until the thread keys run out), the native and input fixtures, the
+sample's loader, descriptor, bitmap and EGL tests (`art-guest-check.py --native-arm64`), a Flutter app and two release apps
+of the corpus. In one run each on a busy Mac the Flutter app's first frame took 5.8 s natively and 20 s interpreted.
+
+Not done: Go, the app's own signal handlers, `MADV_DONTNEED` on .bss, unmapping a closed VM's libraries, mixing the two ways in one app.
 
 ### ARM64 libraries loaded by a child DEX loader
 

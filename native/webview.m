@@ -1972,13 +1972,21 @@ static NSString *methodOf(id load) {
 }
 
 - (void)webView:(WKWebView *)w runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))done {
-  emit(EV_DIALOG, ident, 0, 0, 0, @[@"alert"]);
-  done();
+  long long k = nextCall++;
+  void (^finish)(void) = [done copy];
+  calls[@(k)] = [^(NSString *ans) { finish(); } copy];
+  callOwner[@(k)] = @(ident);
+  NSString *u = frame.request.URL.absoluteString ?: w.URL.absoluteString ?: @"";
+  emit(EV_DIALOG, ident, k, 0, 0, @[@"alert", u, message ?: @""]);
 }
 
 - (void)webView:(WKWebView *)w runJavaScriptConfirmPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))done {
-  emit(EV_DIALOG, ident, 0, 0, 0, @[@"confirm"]);
-  done(NO);
+  long long k = nextCall++;
+  void (^finish)(BOOL) = [done copy];
+  calls[@(k)] = [^(NSString *ans) { finish(ans != nil); } copy];
+  callOwner[@(k)] = @(ident);
+  NSString *u = frame.request.URL.absoluteString ?: w.URL.absoluteString ?: @"";
+  emit(EV_DIALOG, ident, k, 0, 0, @[@"confirm", u, message ?: @""]);
 }
 
 static NSString *frameOrigin(WKFrameInfo *frame) {
@@ -2005,8 +2013,11 @@ static NSString *urlOrigin(NSURL *url) {
 - (void)webView:(WKWebView *)w runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt defaultText:(NSString *)defaultText
     initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSString *))done {
   if (![prompt hasPrefix:bridgePrefix]) {
-    emit(EV_DIALOG, ident, 0, 0, 0, @[@"prompt"]);
-    done(nil);
+    long long k = nextCall++;
+    calls[@(k)] = [done copy];
+    callOwner[@(k)] = @(ident);
+    NSString *u = frame.request.URL.absoluteString ?: w.URL.absoluteString ?: @"";
+    emit(EV_DIALOG, ident, k, 0, 0, @[@"prompt", u, prompt ?: @"", defaultText ?: @""]);
     return;
   }
   // A @JavascriptInterface or WebMessages call: carry the frame's real origin and main-frame bit from WebKit.
@@ -2454,6 +2465,18 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativePrepareProfile(JNIEnv *
       if (whyNot) pagesAreReady();
       else namesAreKept(store->data, ^{ pagesAreReady(); });
     });
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeClearStorage(JNIEnv *env, jclass c, jlong profile) {
+  onMain(^{
+    PageStore *store = storeFor(profile);
+    if (!store || !store->data) return;
+    NSSet<NSString *> *types = [NSSet setWithObjects:
+        WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeSessionStorage,
+        WKWebsiteDataTypeIndexedDBDatabases, WKWebsiteDataTypeWebSQLDatabases,
+        WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, nil];
+    [store->data removeDataOfTypes:types modifiedSince:[NSDate distantPast] completionHandler:^{}];
   });
 }
 

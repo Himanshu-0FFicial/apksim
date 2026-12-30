@@ -5,6 +5,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Control commands
 
+ART `audiowatch` switches an authenticated control connection to PCM after `ok audiowatch`.
+`AudioFeed` sends `u PRESENTED_US TRACK RATE CHANNELS BASE64` for each voice as its samples
+play. Each listener has a separate sender and a bounded queue of 128 pieces. A slow connection
+loses its oldest pieces. Closing it, restarting the guest or quitting releases the subscription.
+`stream off` and `stream on` pause and resume delivery. The JVM client uses `audio()`.
+
 `CommandLog`, `drive.py` and `ctl.py` hide the endpoint of `system bound ID ENDPOINT HANDLE` because it
 includes the key that admits a connection to another app's Binder server. `ControlCheck` and
 `scripts/control-echo-check.py` cover this, including `checked system bound`.
@@ -860,7 +866,9 @@ of a view), `InspectCompose` (layout nodes by reflection, the accessibility stan
 The optional interpreter uses its own main queue. Each settle request tracks frames, future
 callbacks, WebKit loading and optionally a stable node tree independently. Other clients can
 still issue commands while one waits. Frames and fps count framework draws on the guest clock.
-They do not measure frames presented by a host display.
+They do not measure frames presented by a host display. `renderer` (`Gpu.status`) says what draws windows, AGSL and OpenGL ES, why
+it is software, the GPU's counters, and `surfaceFrames`: the buffers that surfaces took, which is where to count Flutter's or a game's
+frames (`frames` is the UI's own and says nothing about them).
 
 NodeSelector parses and matches the same ui find arguments in both engines. In ART, Inspection
 walks visible windows and their accessible nodes, retaining weak view keys for stable IDs.

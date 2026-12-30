@@ -39,7 +39,15 @@ When `runtime/libwebview.dylib` is installed on macOS (or `--webview offline|on`
 reports the adapter as `com.android.webview` version `1.0-apksim` and `android.software.webview`.
 `--webview on` routes `http`/`https` `WKURLSchemeTask` requests and RFC 6455 WebSockets through
 `WebTransport`/`WebRequests`/`WebSockets` while keeping WebKit's direct network proxy closed.
-`WebControllers` keeps service worker settings and a client for each VM. Workers never run.
+ART answers a pending WebKit navigation decision with a refusal if the guest view has been
+collected before delivery or while the decision waits on the main queue.
+Each secure document checks for a worker at startup. WebKit supplies the frame origin for every
+operation. Script, scope and fetch URLs must match it because the adapter does not implement CORS.
+`WebServiceWorkers` keeps registrations in the VM by profile and origin and selects the longest
+matching scope. WebKit's scheme handler supplies the page, so a script in that page implements
+registration and dispatches fetch events. Worker script requests use the guest's service worker
+client and transport. There is no separate worker thread or interception of HTML resource tags.
+`WebViewTest` and `WebOnlineTest` exercise the adapter and its transport.
 Tracing records at most 1,024 local navigation timestamps, without URLs or page contents.
 There are no Chromium events. The plain markup renderer advertises no browser package.
 AndroidX loads the kit's `SupportLibReflectionUtil` in the guest. In offline mode the converter
@@ -680,6 +688,10 @@ elements without knowing of pages. It was one empty view before.
   WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page made without a touch are not
   skipped, as Chromium may do. Moves within a text, and of a frame, are not entries. WebKit's list is in the order pages came: after a restored entry was gone back to,
   the page's own `history.back()` may lead to one ahead of it. None of it was compared with a device.
+- On macOS 15 (15.8.3) WebKit's list loses pages after a text's `#place`: with a text loaded over an item, then `#place`, then
+  `about:blank`, the last two each took the place of the one before, and so did what came next. macOS 26.1 keeps the place and what
+  follows. Without the `#place` both replace. A page's own `history.back()` then goes past them, to a `blob:` that is gone in one
+  case (`net::ERR_FAILED`). Seen in a plain WKWebView as well, so nothing here causes it. A page with an address in between ends it.
 - A `Secure` cookie of `http://localhost` is there for `getCookie`, as in Chromium, but WebKit sends it to `https:` only.
 - `setAcceptThirdPartyCookies` does nothing: WebKit keeps cookies of others from a page, as Android does by default, and can be told otherwise only for all
   pages at once. A cookie that does not say `SameSite` goes along from other sites; Chromium takes it for `Lax` in an app that targets Android 12.

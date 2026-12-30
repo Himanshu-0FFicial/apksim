@@ -172,7 +172,7 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   and its start and end values only fill in for a missing left or right (`Framework.relative`).
 - `Core` restricts host calls to selected public library types. `GuestReflection` reads DEX metadata
   and APK resources. The private JNI loader is opt-in (native.md). `--translate-arm64` requires
-  `--allow-native` and selects the APK's ARM64 slice even when host code is available. `GuestFiles` caps each virtual filesystem
+  `--allow-native` and interprets the APK's ARM64 slice even when it could run on the processor. `GuestFiles` caps each virtual filesystem
   at 1,024 entries and 8 MiB. `Resources` reads scalar entries and small assets. A JDK 22+ build adds
   `art/ffm/Sqlite.java`. On macOS, the string form of the library lookup reaches SQLite even when it
   is only in the dyld shared cache. The adapter binds system SQLite on demand, uses memory-only databases and denies ATTACH,
@@ -196,8 +196,11 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   Headless mode draws the first frame and screenshots. Before reporting the frame, Main checks again
   for worker failures during rasterization. The EGL fixture exposed a race in one-shot launches when a
   surface callback failed after the initial check. Frame counts include layout updates without pixels.
-- `art/jvm.options` starts at 16 MiB with `-XX:NewRatio=2 -XX:MaxNewSize=24m` (replacing `-Xmn8m` to cut
-  startup minor GCs while shrinking idle footprint after `IdleTrim` by 1–5 MiB), serial GC, C1, and
+- `art/jvm.options` starts at 16 MiB with `-XX:NewRatio=2 -XX:MaxNewSize=48m` (replacing `-Xmn8m` to cut
+  startup minor GCs while shrinking idle footprint after `IdleTrim` by 1–5 MiB; 48 MiB is only reached by a standby's heap, "ART
+  standbys", and by busy apps). Do not raise `-Xms` for a faster launch: the serial collector never shrinks the heap below its initial
+  size, and with 144 MiB the sample stayed at 132 MB at rest instead of 91. Two C1 threads, and
+  `CompileThresholdScaling` 0.1 for the classes `Jit` makes: what it compiled has run 3,000 instructions already. Serial GC, C1, and
   `-XX:ReservedCodeCacheSize=128m` (virtual reservation so long multi-test Compose runs do not exhaust the
   code cache). The heap limit is 512 MiB, and `Jit` uses up to 2 background compiler threads. Native
   launches add `art/jvm-native.options` for a 1 GiB heap limit and a larger code cache.
@@ -227,7 +230,7 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   On a Mac it is dumped for 16 TB (`-XX:SharedBaseAddress`) and mapped with `ArchiveRelocationMode=0`, as train.sh does for
   the default engine. Elsewhere its pages would all be rewritten and become private. For one Compose app it took 131 MB to
   122. Another JVM (tried: 17 and 23 with 24's archive) ignores it silently.
-- `GuestNatives` makes the ARM64 runtime at its first use. Its tables take 6 MB, and many Compose apps contain a library they never load.
+- `GuestNatives` makes the ARM64 runtime at its first use, and decides then whether it runs natively (native.md "The ART engine"). Its tables take 6 MB, and many Compose apps contain a library they never load.
   `build-art` unpacks framework.zip into the jar, so `Resources` reads single files and keeps none (3 MB).
   Serial GC keeps 2 to 4 percent free after full collections, which is 10 MB in an app with a 250 MB heap. At the former 10 to 25 percent, two runs of the
   Compose sample on an Apple Silicon Mac with JDK 24 measured 146 and 138 MiB after two recreations, eight
@@ -239,7 +242,8 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   pause. The interval shortens with more garbage. Beyond 32 MiB of growth the interval shortens
   faster, reaching 50 times the previous pause at 64 MiB. Otherwise a single expensive collection
   during startup can keep a whole recreated screen resident while a timer fires every frame.
-  IdleTrimTest covers a burst after a 200 ms pause, the steady animation rate and the cooldown.
+  Between two swipes (nothing drawn for 150 ms) 16 MiB of garbage are collected without the two seconds of quiet.
+  IdleTrimTest covers a burst after a 200 ms pause, the steady animation rate, the cooldown and swipes.
   One such app kept 80 MB for 31 MB of live objects, another 162 MB for 100. `Scratch.clear` is needed because a soft reference used since the last
   collection survives the next. `Stats` follows the units of `Host`. On Windows, if the PowerShell working-set
   query times out or returns no usable value, it reads the same PID's working set in KiB from
@@ -483,6 +487,8 @@ up to 4.6 s for a larger app the cache was not trained on, against 0.3 s and 0.7
 - `scripts/check-thread-priority.sh APK` (Mac, by hand: CI's Mac job only times launches) launches headless and
   fails unless at least four threads are at priority 46 or above, and none with `noBoost`: the native calls' failures
   are silent, so a change to the sandbox or to macOS's rules would otherwise only show as slower launches.
+- **The ART engine** raises the same way its main thread and the VM thread (`Pacing.raise`), from `Main.run`, so a standby once it has
+  a launch. `check-thread-priority.sh --engine art APK` checks a cold launch, a waiting standby and the launch it takes.
 - **Candidates ruled out** (interleaved, a larger app the cache was not trained on, 24 spinners, 8 launches each):
   the standby carrying a background class into its launch (its threads are at 31, with one dispatch thread at 20
   and one at 4, before and after the hand-off); the main thread waiting on worker threads (class loading and
@@ -828,6 +834,56 @@ DeviceProfile holds the shared presets and custom display parser. DisplayControl
 pixel dimensions, density and orientation to ART. Some platform widgets still have fixed pixel
 sizes and a round watch display is rectangular in the interpreter.
 
+### ART standbys
+
+Warm launches for `--engine art`: headless ones, `--instrument` runs and, on Linux, windows. User page: docs/art.md "Warm launches". They share the default engine's
+names, claims, pool and refill rules ("Warm launches" above) and nothing of its JVM.
+
+- **Who may be warm** is `art_warm` in the launcher: an allow-list of options, because a standby's sandbox, JVM options and
+  environment were fixed before the launch was typed. An option missing from it launches cold. When adding one, ask whether the
+  sandbox profile, a JVM option or a file access depends on it. The name says what was fixed: `a`, then `n` no network, `s` no
+  sandbox, `c` a control port, `j` `--allow-native`, `t` an instrumentation run, `d` a window. `t` and `d` never share a
+  standby with an ordinary launch.
+- **Instrumentation** (`t`). Its sandbox adds the default Test Storage folder and nothing else, so `--bundles`, `--coverage`,
+  `--record`, `--test-outputs` and movies start cold. The launcher names the test APK in `-Dapksim.art.test=`, the client
+  opens it as a second descriptor, and the standby makes a copy as it does of the app's. `Standby.testApk` is what `Main` then
+  runs. `scripts/instrument.py` passes `--jvm` and measures the process it started, so its runs stay cold.
+- **Windows** (`d`). This JVM starts without headless mode and loads Swing, showing nothing (`Display.warmUp`). The launcher sends
+  its `DISPLAY`, and a standby connected to another one declines. On a Mac the kind has to be asked for with
+  `APKSIM_ART_WINDOW_STANDBY=1`, because its hand-off was **never run there**: it waits as an app without a Dock icon
+  (`apple.awt.UIElement`) and becomes an ordinary one at the hand-off (`setActivationPolicy:` in `standby.c`). To finish it,
+  try focus, the Dock icon and the menu bar on a Mac whose screen may show a window, then make it the default.
+- **The socket is bound outside the sandbox.** `apksim-client listen SOCK CMD...` binds it, then execs `sandbox-exec ... java`
+  with it as descriptor 3. The standby cannot make sockets, remove its own name or start another JVM. The client does all of
+  that: after the standby's answer it removes the names, and two seconds later starts the next standby from a process outside
+  any sandbox. The standby closes descriptor 3 before app code runs.
+- **The hand-off** (`apksim-client launch-art`): the standby greets with `G`, so that a client never writes to one that is
+  stale or quitting. The client sends time, folder, options and APK path, with stdio and the *open* APK as descriptors.
+  The sandbox cannot read the APK by name, so the standby clones the descriptor into its scratch folder (`fclonefileat`,
+  a copy where cloning is not possible). It answers `A`. Before that answer every failure becomes a cold launch, after it none does.
+- **`Standby.java`** draws the view fixture (in `art.jar` as `warm-up.apk`) on a thread of its own, which ends. The guest must
+  not stay in memory afterwards: its default uncaught handler is reset, and its compiled classes are hidden
+  classes without `ClassOption.STRONG` (`CallShapes.lasting`). Two collections follow. Both leaks were found in a heap
+  dump and cost 6 MB per standby and 12 MB per launch.
+  `exercise` then does what that app does not: a few SQLite statements (280 JDK classes) and 400 filled outlines, so C1 has
+  compiled the rasterizer. It makes no guest object. `roomForLaunch` collects once more with `MinHeapFreeRatio` 85, so
+  the heap has room for the launch, and puts the old values back: the first collection at rest shrinks it again. A launch of the
+  sample made 33 young collections for 90 ms before. A waiting standby is 60 MB instead of 55.
+- **Paths**: `user.dir` changes at the hand-off, but nio resolves against the folder the JVM started in. Resolve a path from a
+  command with `Standby.path`. `Standby.original` is the APK as typed, for messages and replies.
+- **Exit**: use `Standby.exit` or `Standby.halt`, not `System.exit`. HotSpot waits up to 300 ms at exit for threads in native
+  code, and AWT keeps one there also when headless. A warm launch leaves by `_exit` in the last of the JDK's own shutdown
+  hooks (`art/raw/LastHook.java`), after files are deleted. A cold launch still waits.
+- **Signals**: a client that dies or gets Ctrl-C closes its socket, and the instance ends with 130.
+
+Checked by `check_standby` in scripts/art-sandbox-check.py: a warm launch is refused what a cold one is, from an app's native
+method, and folder, exit codes, clean-up, a killed launcher and `--stop-standbys` behave. Measured on an M-series Mac, JDK 24,
+interleaved: docs/art.md. `check_test_standby` there compares warm test runs with cold ones: reports, exit codes, and what
+starts cold. `scripts/art-window-standby-check.py` (Linux with Xvfb and xdotool, or `--docker` from a Mac; by hand) has the windows:
+place and size, a real click, another display, a killed launcher, and nothing on the screen while one waits. Not done: data slots, `--shot` and other named files,
+which would need the client to pass descriptors, and Windows. Linux uses the same code when asked (`APKSIM_STANDBY=1`),
+without a check in CI.
+
 ### The ART sandbox
 
 `scripts/art-sandbox.sh` (sourced only for `--engine art` on a Mac, `--no-sandbox` not typed) writes the profile and the
@@ -846,6 +902,9 @@ is no second parser of the options. The launcher marks raw `--jvm` arguments by 
   resolves against that but `java.io` does not, so `Main` makes the paths it is given absolute.
 - **Scratch.** `java.io.tmpdir` is `STATE/tmp/PID`, made new (a killed launch's could hold links). On a Mac the JDK ignores
   `TMPDIR`, so a child JVM must be passed the property (`AdbTests`). The engine removes the folder as it exits.
+- **ANGLE and Metal.** The two ANGLE files are readable. Metal's shader cache is writable, `C/ID/com.apple.metal` in the user's
+  cache folder, where ID is the identifier inside the `java` that runs (files and folders only, no links). Other programs on a java with
+  that identifier share it. Not with `--renderer software`, which is therefore never a warm launch: a standby's sandbox has the rule. Without it every launch compiled ANGLE's shaders again and OpenGL ES took over 25 s to start on a busy Mac, now 0.2-0.4 s.
 - **Descriptors.** Both the manifest reader and the launch close all but stdin, stdout and stderr. An open one is not checked again by the sandbox. The terminal's
   `ioctl`s are denied, as `TIOCSTI` types into it.
 - **Data slots.** The rule names the package's folder, and only the APK knows the package. With `--data-slots` alone a short

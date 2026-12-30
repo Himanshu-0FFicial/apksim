@@ -234,6 +234,27 @@ dump and listening ports for both cases.
   a starting process skips that post and continues with the remaining snapshot entries.
   `deviceChanged` forwards the last change of each kind to running processes and to one that starts later.
 
+- **Activities.** The default process keeps a Screen for each remote launch, tagged with a unique id
+  and the process Binder. Only the child runs the guest lifecycle. It keeps the id across recreation,
+  asks the hub to resolve subsequent starts and returns the result by id. The hub serializes screen
+  requests with device updates. Each request runs on the child's main looper. Only the hub main thread
+  holds its ANR timer while waiting for a bounded child startup, screen, service stop or job reply.
+  The child keeps its own timer. With a two-second timeout, a 2.6-second child Application startup
+  used to trip the hub at the screen reply. `python3 scripts/art-processes-check.py watchdog` checks
+  that the hub survives and a subsequent stalled child input still trips the child's watchdog. Frame notifications
+  invalidate the hub, which reads a raster on demand in chunks of at most a million pixels. The hub
+  writes screenshots and handles host commands. The child gets input, inspection and permission
+  commands. Grants propagate back through the hub. Rotation, fold posture and bars replay as absolute values.
+  For a translucent activity, the child reports its theme after creation and sends just that activity's
+  windows on transparent pixels. The hub draws visible layers from back to front. Pointer down and wheel
+  hit-test from the front, and the first accepting window owns the gesture. A child with a non-modal
+  window can dispatch ACTION_OUTSIDE and still pass the press on. Settle checks the visible processes'
+  timers and frame state. Movie capture replays child display lists without drawing the guest a second time
+  and flushes before closing the process coordinator. A secure layer suppresses the whole movie frame.
+  `remote_activity` and `remote_dialog` in `scripts/art-processes-check.py` exercise these windows, input,
+  permission grants across Back, the first picture, crash status and exit. `--es KEY STRING` puts a string
+  on the launch Intent, including the fixture's request to open two dialogs.
+
 **Checked on macOS.** `scripts/art-check.py` runs `scripts/art-processes-check.py` on Unix with SQLite (JDK 22+).
 It runs `app-processes-check.sh` on ART and checks adb and control with an empty activity stack. The process fixture's
 `Deep` and `DeepBinder` activities check shared files and SQLite, provider clients and extras, Binder exceptions,
@@ -252,11 +273,11 @@ sweeps other launches' directories. SIGKILL bypasses JVM shutdown hooks.
 On timeout or SIGTERM, a shutdown hook removes temporary SQLite files after stopping
 children. It does not save the dying guest over a persistent slot.
 
-**Limits specific to ART.** The shared limits above apply except that ART supports nested Binder calls and pipes.
+**Limits specific to ART.** ART supports nested Binder calls and pipes. The activity limits below replace those of the default engine.
 - Instrumentation refuses persistent slots. For an app with secondary processes, `--instrument --processes declared`
   also refuses `--coverage` and `--network replay`. Children do not report hits or replay misses to the test runner.
-- An activity that another process declares runs in the default one. Only the default engine moves it,
-  and the shared check leaves that part out here (`ACTIVITIES_HERE=1`).
+- Inspection and keyboard input target the foreground activity. The shared script runs the same
+  in-app checks on both engines. ART has separate driver checks (`ART_ENGINE=1`).
 - `FileChannel.lock` does not hold between processes, and a FileObserver hears only its own process's changes.
 - A descriptor has an independent offset after transfer. A descriptor for a deleted file cannot be sent.
 - A Keystore key made in another process loses its creation details in `KeyInfo`. Files shared to `/sdcard` are visible
